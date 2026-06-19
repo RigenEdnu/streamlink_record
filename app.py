@@ -67,11 +67,11 @@ def handle_start(mode_ui: str, url_input: str, quality: str) -> str:
     """Membuka alur perekaman dari trigger UI."""
     mode = "live" if mode_ui == "Rekam Live" else "vod"
     
-    if mode == "live":
-        target_url = DEFAULT_LIVE_CHANNEL
-    else:
-        target_url = url_input.strip()
-        if not target_url:
+    target_url = url_input.strip()
+    if not target_url:
+        if mode == "live":
+            target_url = DEFAULT_LIVE_CHANNEL
+        else:
             logger.error("Mulai rekaman gagal: URL VOD wajib diisi.")
             return "Gagal: URL VOD wajib diisi!"
             
@@ -96,9 +96,9 @@ def handle_stop() -> str:
 def on_mode_change(mode_ui: str):
     """Menyesuaikan visibilitas input URL dan nilai kualitas default secara dinamis."""
     if mode_ui == "Rekam Live":
-        return gr.update(visible=False), gr.update(value="480p")
+        return gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL), gr.update(value="480p")
     else:
-        return gr.update(visible=True, value=""), gr.update(value="1080p60")
+        return gr.update(label="URL VOD Kick", placeholder="Masukkan tautan VOD Kick lengkap...", value=""), gr.update(value="1080p60")
 
 # ==========================================
 # AUTO-RESUME PADA STARTUP
@@ -149,11 +149,12 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                 label="Mode Rekaman"
             )
             
-            # Input URL (Akan disembunyikan jika mode Live)
+            # Input URL
             url_field = gr.Textbox(
-                label="URL VOD Kick",
-                placeholder="Masukkan tautan VOD Kick lengkap...",
-                visible=False
+                label="URL Channel Kick",
+                placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...",
+                value=DEFAULT_LIVE_CHANNEL,
+                visible=True
             )
             
             # Kualitas Video
