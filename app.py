@@ -23,12 +23,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger("Archiver.Main")
 
+# Kredensial Internet Archive dibaca dari Hugging Face Secrets / environment variables.
+IA_ACCESS_KEY = os.getenv("IA_ACCESS_KEY", "")
+IA_SECRET_KEY = os.getenv("IA_SECRET_KEY", "")
+
 # Impor modul lokal
 from modules.recorder_manager import RecorderManager
 from modules.state_manager import load_state
 
 # Inisialisasi Perekam
 recorder = RecorderManager()
+
+if not IA_ACCESS_KEY or not IA_SECRET_KEY:
+    logger.warning("IA_ACCESS_KEY dan/atau IA_SECRET_KEY belum diisi di environment variables.")
 
 DEFAULT_LIVE_CHANNEL = "https://kick.com/rezaauditore"
 
