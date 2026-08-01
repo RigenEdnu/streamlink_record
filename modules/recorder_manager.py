@@ -4,10 +4,48 @@ import time
 import subprocess
 import threading
 import logging
+import re
+from urllib.parse import urlparse
 from modules.state_manager import save_state, clear_state
 from modules.uploader import upload_to_ia
+from modules.utils import safe_remove_file
 
 logger = logging.getLogger("Archiver.Recorder")
+
+
+def validate_kick_url(url: str) -> tuple[bool, str]:
+    """
+    Memvalidasi URL Kick.com.
+
+    :param url: URL yang akan divalidasi.
+    :return: Tuple (is_valid, error_message). Jika valid, error_message kosong.
+    """
+    if not url or not url.strip():
+        return False, "URL tidak boleh kosong."
+
+    url = url.strip()
+
+    # Parse URL
+    try:
+        parsed = urlparse(url)
+    except Exception as e:
+        return False, f"Format URL tidak valid: {e}"
+
+    # Cek skema
+    if parsed.scheme not in ("http", "https"):
+        return False, "URL harus menggunakan protokol http atau https."
+
+    # Cek domain - harus kick.com atau subdomain kick.com
+    hostname = parsed.hostname or ""
+    if not (hostname == "kick.com" or hostname.endswith(".kick.com")):
+        return False, "Hanya URL dari kick.com yang didukung."
+
+    # Cek path tidak kosong (harus ada channel atau video)
+    if not parsed.path or parsed.path == "/":
+        return False, "URL harus menyertakan nama channel atau video."
+
+    return True, ""
+
 
 class RecorderManager:
     _instance = None
@@ -25,27 +63,102 @@ class RecorderManager:
             return
         self.save_folder = save_folder
         self.check_interval = check_interval
-        
-        self.status = "Idle"
+
+        self._status = "Idle"
+        self._status_lock = threading.Lock()
         self.active_mode = None
         self.active_url = None
         self.active_quality = None
-        
+
         self.active_process = None
         self.active_thread = None
         self.stop_event = threading.Event()
-        
+
+        # Statistics tracking
+        self._stats_lock = threading.Lock()
+        self._start_time = None
+        self._current_file = None
+        self._sessions_today = 0
+        self._total_bytes_uploaded = 0
+        self._last_session_date = None
+
         # Setup direktori
         if not os.path.exists(self.save_folder):
             os.makedirs(self.save_folder)
-            
+
         self._initialized = True
 
     def get_status(self) -> str:
-        return self.status
+        with self._status_lock:
+            return self._status
+
+    def _set_status(self, new_status: str):
+        with self._status_lock:
+            self._status = new_status
 
     def is_active(self) -> bool:
         return self.active_thread is not None and self.active_thread.is_alive()
+
+    def get_statistics(self) -> dict:
+        """
+        Mengambil statistik perekaman saat ini.
+
+        :return: Dictionary berisi statistik perekaman.
+        """
+        with self._stats_lock:
+            stats = {
+                "is_recording": self.is_active(),
+                "mode": self.active_mode or "-",
+                "url": self.active_url or "-",
+                "quality": self.active_quality or "-",
+                "start_time": self._start_time,
+                "duration_seconds": 0,
+                "current_file": self._current_file,
+                "file_size_bytes": 0,
+                "file_size_mb": 0.0,
+                "sessions_today": self._sessions_today,
+                "total_uploaded_mb": round(self._total_bytes_uploaded / (1024 * 1024), 2)
+            }
+
+            # Hitung durasi jika sedang merekam
+            if self._start_time and self.is_active():
+                stats["duration_seconds"] = int(time.time() - self._start_time)
+
+            # Cek ukuran file saat ini
+            if self._current_file and os.path.exists(self._current_file):
+                try:
+                    file_size = os.path.getsize(self._current_file)
+                    stats["file_size_bytes"] = file_size
+                    stats["file_size_mb"] = round(file_size / (1024 * 1024), 2)
+
+                    # Hitung bitrate jika ada durasi
+                    if stats["duration_seconds"] > 0:
+                        bitrate_kbps = (file_size * 8) / (stats["duration_seconds"] * 1000)
+                        stats["bitrate_kbps"] = round(bitrate_kbps, 0)
+                except OSError:
+                    pass
+
+            return stats
+
+    def _update_stats_start(self, file_path: str):
+        """Update statistik saat mulai merekam."""
+        with self._stats_lock:
+            self._start_time = time.time()
+            self._current_file = file_path
+
+            # Reset counter harian jika tanggal berubah
+            today = time.strftime("%Y-%m-%d")
+            if self._last_session_date != today:
+                self._sessions_today = 0
+                self._last_session_date = today
+
+    def _update_stats_success(self, file_size: int):
+        """Update statistik saat rekaman sukses."""
+        with self._stats_lock:
+            self._sessions_today += 1
+            self._total_bytes_uploaded += file_size
+            self._start_time = None
+            self._current_file = None
 
     def start(self, mode: str, url: str, quality: str) -> bool:
         """
@@ -56,21 +169,23 @@ class RecorderManager:
                 logger.warning("Proses perekaman sudah berjalan.")
                 return False
 
-            if not url or not url.strip():
-                logger.error("URL target tidak boleh kosong.")
-                self.status = "Error"
+            # Validasi URL
+            is_valid, error_msg = validate_kick_url(url)
+            if not is_valid:
+                logger.error(f"URL tidak valid: {error_msg}")
+                self._set_status("Error")
                 return False
 
             self.active_mode = mode
             self.active_url = url.strip()
             self.active_quality = quality.strip()
             self.stop_event.clear()
-            
+
             # Update status awal
             if mode == "live":
-                self.status = "Merekam Live..."
+                self._set_status("Merekam Live...")
             else:
-                self.status = "Merekam VOD..."
+                self._set_status("Merekam VOD...")
 
             # Simpan state ke berkas untuk persistence
             save_state(self.active_mode, self.active_url, self.active_quality, "recording")
@@ -91,25 +206,24 @@ class RecorderManager:
         with self._lock:
             if not self.is_active():
                 logger.warning("Tidak ada proses aktif yang berjalan untuk dihentikan.")
-                self.status = "Idle"
+                self._set_status("Idle")
                 clear_state()
                 return False
 
             logger.info("Menghentikan proses perekaman atas permintaan pengguna...")
             self.stop_event.set()
-            
+
             # Hentikan subprocess streamlink
             if self.active_process:
                 try:
                     logger.info("Mengirim sinyal terminasi ke subprocess streamlink...")
                     self.active_process.terminate()
-                    # Tunggu sebentar
                     self.active_process.wait(timeout=5)
                     logger.info("Subprocess streamlink berhasil dihentikan.")
                 except subprocess.TimeoutExpired:
                     logger.warning("Subprocess tidak merespons terminasi. Mematikan paksa...")
                     self.active_process.kill()
-                except Exception as e:
+                except OSError as e:
                     logger.error(f"Error saat menghentikan subprocess: {e}")
                 finally:
                     self.active_process = None
@@ -119,7 +233,7 @@ class RecorderManager:
                 self.active_thread.join(timeout=5)
                 self.active_thread = None
 
-            self.status = "Idle"
+            self._set_status("Idle")
             clear_state()
             logger.info("Proses perekaman berhasil dihentikan sepenuhnya.")
             return True
@@ -133,19 +247,25 @@ class RecorderManager:
                 self._recording_live_loop()
             elif self.active_mode == "vod":
                 self._recording_vod_one_shot()
-        except Exception as e:
-            logger.error(f"Kesalahan fatal pada thread perekaman: {e}")
-            self.status = "Error"
+        except OSError as e:
+            logger.error(f"Kesalahan I/O pada thread perekaman: {e}")
+            self._set_status("Error")
+            save_state(self.active_mode, self.active_url, self.active_quality, "error")
+        except subprocess.SubprocessError as e:
+            logger.error(f"Kesalahan subprocess pada thread perekaman: {e}")
+            self._set_status("Error")
             save_state(self.active_mode, self.active_url, self.active_quality, "error")
 
     def _recording_live_loop(self):
         logger.info(f"Memulai loop pemantauan Live Stream untuk channel: {self.active_url}")
-        
+
         while not self.stop_event.is_set():
             timestamp = time.strftime("%Y%m%d_%H%M%S")
-            # Mengambil nama channel untuk nama file yang rapi
             channel_name = self.active_url.strip("/").split("/")[-1].split("?")[0]
-            video_file = os.path.join(self.save_folder, f"{channel_name}_live_{timestamp}.ts")
+            video_file = os.path.join(self.save_folder, f"kick_{channel_name}_live_{timestamp}.ts")
+
+            # Update statistik saat mulai
+            self._update_stats_start(video_file)
 
             cmd = [
                 sys.executable, "-m", "streamlink",
@@ -156,9 +276,92 @@ class RecorderManager:
             ]
 
             logger.info(f"Menjalankan streamlink untuk memantau/merekam live...")
-            self.status = "Merekam Live..."
-            
-            # Jalankan subprocess
+            self._set_status("Merekam Live...")
+
+            try:
+                self.active_process = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1
+                )
+
+                # Baca output streamlink secara real-time ke logger
+                for line in self.active_process.stdout:
+                    logger.info(f"[Streamlink] {line.rstrip()}")
+
+                self.active_process.wait()
+                exit_code = self.active_process.returncode
+                logger.info(f"Streamlink selesai dengan exit code: {exit_code}")
+            except OSError as e:
+                logger.error(f"Gagal menjalankan streamlink: {e}")
+                self._set_status("Error")
+                break
+            finally:
+                self.active_process = None
+
+            # Cek hasil rekaman
+            if os.path.exists(video_file) and os.path.getsize(video_file) > 0:
+                file_size = os.path.getsize(video_file)
+                logger.info(f"Rekaman selesai (Streamer Offline / Putus). Memulai unggah ke Internet Archive...")
+                self._set_status("Mengunggah Live...")
+                upload_ok = upload_to_ia([video_file], "live", self.active_url)
+                if upload_ok:
+                    self._set_status("Sukses")
+                    self._update_stats_success(file_size)
+                    logger.info("Perekaman dan pengunggahan Live berhasil diselesaikan.")
+                else:
+                    self._set_status("Error")
+                    logger.error("Gagal mengunggah rekaman Live ke Internet Archive.")
+            else:
+                # Bersihkan file kosong jika terbuat
+                safe_remove_file(video_file)
+                logger.info("Tidak ada data live yang direkam (streamer offline).")
+
+            if self.stop_event.is_set():
+                break
+
+            logger.info(f"Siklus selesai. Menunggu {self.check_interval} detik sebelum pengecekan berikutnya...")
+            for _ in range(self.check_interval):
+                if self.stop_event.is_set():
+                    break
+                time.sleep(1)
+
+        logger.info("Loop Live Stream berakhir.")
+
+    def _recording_vod_one_shot(self):
+        logger.info(f"Memulai perekaman VOD: {self.active_url}")
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+
+        # Parsing nama channel dari URL VOD
+        # Format: https://kick.com/rezaauditore/videos/019fb354-9260-78ec-b30b-f4ee13bcec73
+        url_parts = self.active_url.strip("/").split("/")
+
+        # Nama channel di posisi kedua (setelah domain kick.com)
+        channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
+
+        # Jika URL memiliki 3+ bagian, berarti ini VOD dengan format /channel/videos/id
+        if len(url_parts) >= 3:
+            channel_name = url_parts[1]
+
+        if "?" in channel_name:
+            channel_name = channel_name.split("?")[0]
+
+        vod_file = os.path.join(self.save_folder, f"kick_{channel_name}_vod_{timestamp}.ts")
+
+        # Update statistik saat mulai
+        self._update_stats_start(vod_file)
+
+        cmd = [
+            sys.executable, "-m", "streamlink",
+            self.active_url,
+            self.active_quality,
+            "-o", vod_file,
+            "--retry-streams", "30"
+        ]
+
+        try:
             self.active_process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -169,108 +372,43 @@ class RecorderManager:
 
             # Baca output streamlink secara real-time ke logger
             for line in self.active_process.stdout:
-                logger.info(f"[Streamlink] {line.rstrip()}")
-            
+                logger.info(f"[Streamlink VOD] {line.rstrip()}")
+
             self.active_process.wait()
             exit_code = self.active_process.returncode
-            logger.info(f"Streamlink selesai dengan exit code: {exit_code}")
+            logger.info(f"Streamlink VOD selesai dengan exit code: {exit_code}")
+        except OSError as e:
+            logger.error(f"Gagal menjalankan streamlink untuk VOD: {e}")
+            self._set_status("Error")
+            save_state(self.active_mode, self.active_url, self.active_quality, "error")
+            return
+        finally:
             self.active_process = None
-
-            # Cek hasil rekaman
-            if os.path.exists(video_file) and os.path.getsize(video_file) > 0:
-                logger.info(f"Rekaman selesai (Streamer Offline / Putus). Memulai unggah ke Internet Archive...")
-                self.status = "Mengunggah Live..."
-                upload_ok = upload_to_ia([video_file], "live", self.active_url)
-                if upload_ok:
-                    self.status = "Sukses"
-                    logger.info("Perekaman dan pengunggahan Live berhasil diselesaikan.")
-                else:
-                    self.status = "Error"
-                    logger.error("Gagal mengunggah rekaman Live ke Internet Archive.")
-            else:
-                # Bersihkan file kosong jika terbuat
-                if os.path.exists(video_file):
-                    try:
-                        os.remove(video_file)
-                    except Exception as e:
-                        logger.error(f"Gagal menghapus berkas kosong {video_file}: {e}")
-                logger.info("Tidak ada data live yang direkam (streamer offline).")
-
-            if self.stop_event.is_set():
-                break
-
-            logger.info(f"Siklus selesai. Menunggu {self.check_interval} detik sebelum pengecekan berikutnya...")
-            # Istirahat dengan pengecekan stop_event berkala
-            for _ in range(self.check_interval):
-                if self.stop_event.is_set():
-                    break
-                time.sleep(1)
-
-        # Keluar dari loop karena distop
-        logger.info("Loop Live Stream berakhir.")
-
-    def _recording_vod_one_shot(self):
-        logger.info(f"Memulai perekaman VOD: {self.active_url}")
-        timestamp = time.strftime("%Y%m%d_%H%M%S")
-        channel_name = self.active_url.strip("/").split("/")[-1].split("?")[0]
-        vod_file = os.path.join(self.save_folder, f"{channel_name}_vod_{timestamp}.ts")
-
-        cmd = [
-            sys.executable, "-m", "streamlink",
-            self.active_url,
-            self.active_quality,
-            "-o", vod_file,
-            "--retry-streams", "30"
-        ]
-
-        # Jalankan subprocess
-        self.active_process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1
-        )
-
-        # Baca output streamlink secara real-time ke logger
-        for line in self.active_process.stdout:
-            logger.info(f"[Streamlink VOD] {line.rstrip()}")
-
-        self.active_process.wait()
-        exit_code = self.active_process.returncode
-        logger.info(f"Streamlink VOD selesai dengan exit code: {exit_code}")
-        self.active_process = None
 
         if self.stop_event.is_set():
             logger.info("Perekaman VOD dihentikan oleh user.")
-            if os.path.exists(vod_file):
-                try:
-                    os.remove(vod_file)
-                except:
-                    pass
-            self.status = "Idle"
+            safe_remove_file(vod_file)
+            self._set_status("Idle")
             clear_state()
             return
 
         # Cek hasil rekaman
         if exit_code == 0 and os.path.exists(vod_file) and os.path.getsize(vod_file) > 0:
+            file_size = os.path.getsize(vod_file)
             logger.info("Pengunduhan VOD selesai. Memulai unggah ke Internet Archive...")
-            self.status = "Mengunggah VOD..."
+            self._set_status("Mengunggah VOD...")
             upload_ok = upload_to_ia([vod_file], "vod", self.active_url)
             if upload_ok:
-                self.status = "Sukses"
+                self._set_status("Sukses")
+                self._update_stats_success(file_size)
                 logger.info("Perekaman VOD dan pengunggahan berhasil.")
                 clear_state()
             else:
-                self.status = "Error"
+                self._set_status("Error")
                 logger.error("Gagal mengunggah berkas VOD ke Internet Archive.")
                 save_state(self.active_mode, self.active_url, self.active_quality, "error")
         else:
             logger.error("Perekaman VOD gagal atau file kosong.")
-            if os.path.exists(vod_file):
-                try:
-                    os.remove(vod_file)
-                except:
-                    pass
-            self.status = "Error"
+            safe_remove_file(vod_file)
+            self._set_status("Error")
             save_state(self.active_mode, self.active_url, self.active_quality, "error")

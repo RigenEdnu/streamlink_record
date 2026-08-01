@@ -35,26 +35,39 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
 
     logger.info(f"Ditemukan {len(files_to_upload)} berkas siap diunggah ke Internet Archive.")
 
-    # 1. Parsing nama channel
-    # Mengambil bagian terakhir dari URL
-    channel_name = target_url.strip("/").split("/")[-1]
+    # 1. Parsing nama channel dari URL
+    # Format URL:
+    # - Live: https://kick.com/rezaauditore
+    # - VOD: https://kick.com/rezaauditore/videos/019fb354-9260-78ec-b30b-f4ee13bcec73
+    url_parts = target_url.strip("/").split("/")
+
+    # Nama channel selalu di posisi kedua (setelah domain)
+    # kick.com/[channel_name]/...
+    channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
+
+    # Cek apakah ini URL VOD dengan format /videos/ atau /video/
+    # Jika ya, ambil nama channel dari posisi sebelumnya
+    if len(url_parts) >= 3:
+        # Format: kick.com/channel/videos/id
+        # Ambil channel dari index 1 (setelah domain kick.com)
+        channel_name = url_parts[1]
+
     if "?" in channel_name:
         channel_name = channel_name.split("?")[0]
-        
+
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     date_str = time.strftime("%d %B %Y")
-    
+
     # 2. Skema penamaan identifier & metadata
+    # Semua menggunakan format yang sama untuk konsistensi
     if mode == "live":
         ia_identifier = f"kick-stream-{channel_name}-{timestamp}".lower().replace("_", "-")
-        title = f"Arsip Rekaman Kick Stream {channel_name} - {date_str}"
-        description = f"Pengunggahan otomatis hasil rekaman live stream Kick dari channel {target_url}."
-        creator = f"Kick Recorder ({channel_name})"
     else:
         ia_identifier = f"kick-vod-{channel_name}-{timestamp}".lower().replace("_", "-")
-        title = f"Arsip VOD Kick {channel_name} - {date_str}"
-        description = f"Pengunduhan otomatis hasil VOD Kick dari channel/video {target_url}."
-        creator = f"Kick VOD Downloader ({channel_name})"
+
+    title = f"Arsip Rekaman Kick Stream {channel_name} - {date_str}"
+    description = f"Pengunggahan otomatis hasil rekaman dari {target_url}."
+    creator = f"Kick Recorder"
 
     # Bersihkan identifier agar sesuai aturan archive.org (hanya alfanumerik, dash, dan dot)
     ia_identifier = "".join(c for c in ia_identifier if c.isalnum() or c in ("-", "."))
