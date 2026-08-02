@@ -184,7 +184,7 @@ def on_mode_change(mode_ui: str):
     if mode_ui == "Rekam Live":
         return gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL), gr.update(value="480p")
     else:
-        return gr.update(label="URL VOD Kick", placeholder="Masukkan tautan VOD Kick lengkap...", value=""), gr.update(value="1080p60")
+        return gr.update(label="URL VOD", placeholder="Masukkan tautan VOD dari platform mana saja (Kick, Twitch, YouTube, dll)...", value=""), gr.update(value="1080p60")
 
 # ==========================================
 # AUTO-RESUME PADA STARTUP
@@ -217,7 +217,7 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
     gr.Markdown(
         """
         # 🎥 Kick Stream & VOD Archiver V2
-        Aplikasi web otomatis untuk merekam siaran langsung atau mengunduh video rekaman (VOD) dari **Kick.com** dan mengunggahnya secara permanen ke **Internet Archive (archive.org)**.
+        Aplikasi web otomatis untuk merekam siaran langsung dari **Kick.com** atau mengunduh VOD dari berbagai platform (Kick, Twitch, YouTube, dll) dan mengunggahnya secara permanen ke **Internet Archive (archive.org)**.
         """
     )
 
