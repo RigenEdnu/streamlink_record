@@ -1,6 +1,7 @@
 """
 Modul untuk mengecek versi terbaru dari semua library yang digunakan.
 Terintegrasi dengan Gradio UI untuk Hugging Face Spaces.
+Dengan fitur auto-update untuk library yang sudah terinstall.
 """
 
 import subprocess
@@ -8,7 +9,11 @@ import sys
 import json
 import urllib.request
 import urllib.error
+import threading
+import logging
 from typing import Dict, Tuple, Optional, List
+
+logger = logging.getLogger("Archiver.LibraryChecker")
 
 
 def get_installed_version(package_name: str) -> Optional[str]:
@@ -41,9 +46,42 @@ def get_latest_version_pypi(package_name: str) -> Optional[str]:
         return None
 
 
-def check_all_packages() -> str:
+def update_packages(packages: List[str]) -> Tuple[bool, str]:
+    """
+    Mengupdate package yang sudah terinstall.
+    Returns: (success, output_message)
+    """
+    if not packages:
+        return False, "Tidak ada package untuk diupdate."
+
+    try:
+        logger.info(f"Mulai mengupdate package: {', '.join(packages)}")
+        result = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--upgrade"] + packages,
+            capture_output=True,
+            text=True,
+            timeout=300  # 5 menit timeout
+        )
+
+        if result.returncode == 0:
+            logger.info(f"Berhasil mengupdate package: {', '.join(packages)}")
+            return True, result.stdout
+        else:
+            logger.error(f"Gagal mengupdate package: {result.stderr}")
+            return False, result.stderr
+    except subprocess.TimeoutExpired:
+        logger.error("Timeout saat mengupdate package")
+        return False, "Timeout: Proses update memakan waktu terlalu lama."
+    except Exception as e:
+        logger.error(f"Error saat mengupdate package: {e}")
+        return False, str(e)
+
+
+def check_all_packages(auto_update: bool = False) -> str:
     """
     Mengecek semua package dan mengembalikan hasil dalam format HTML.
+    Jika auto_update=True, akan otomatis update package yang sudah terinstall.
+
     Untuk ditampilkan langsung di Gradio UI.
     """
     # Daftar library dari requirements.txt + dependencies penting
@@ -85,6 +123,27 @@ def check_all_packages() -> str:
             "latest": latest or "-",
             "status": status
         })
+
+    # Auto-update jika diaktifkan dan ada update tersedia
+    update_result = None
+    if auto_update and updates_available:
+        logger.info(f"Auto-update diaktifkan. Mengupdate {len(updates_available)} package...")
+        success, output = update_packages(updates_available)
+        update_result = {
+            "success": success,
+            "packages": updates_available,
+            "output": output
+        }
+
+        # Refresh hasil setelah update
+        if success:
+            for i, r in enumerate(results):
+                if r["package"] in updates_available:
+                    new_installed = get_installed_version(r["package"])
+                    if new_installed:
+                        r["installed"] = new_installed
+                        if new_installed == r["latest"]:
+                            r["status"] = "up_to_date"
 
     # Generate HTML output
     html = """
@@ -162,12 +221,29 @@ def check_all_packages() -> str:
         </div>
     """
 
-    # Info tambahan jika ada update
-    if updates_available:
+    # Tampilkan hasil auto-update jika ada
+    if update_result:
+        if update_result["success"]:
+            html += f"""
+            <div style="background: #d4edda; padding: 12px; border-radius: 8px; margin-top: 15px; border-left: 4px solid #27ae60;">
+                <strong>✅ Auto-Update Berhasil!</strong><br>
+                <span style="font-size: 12px;">Package yang diupdate: {', '.join(update_result['packages'])}</span>
+            </div>
+            """
+        else:
+            html += f"""
+            <div style="background: #f8d7da; padding: 12px; border-radius: 8px; margin-top: 15px; border-left: 4px solid #e74c3c;">
+                <strong>❌ Auto-Update Gagal!</strong><br>
+                <span style="font-size: 12px;">Error: {update_result['output'][:200]}...</span>
+            </div>
+            """
+
+    # Info tambahan jika ada update tapi tidak auto-update
+    elif updates_available:
         html += f"""
         <div style="background: #fff3cd; padding: 12px; border-radius: 8px; margin-top: 15px; border-left: 4px solid #f39c12;">
-            <strong>💡 Info:</strong> {len(updates_available)} package memiliki versi terbaru.
-            Untuk update, rebuild Docker image atau jalankan: <code style="background: #f5f5f5; padding: 2px 6px; border-radius: 4px;">pip install --upgrade {' '.join(updates_available)}</code>
+            <strong>💡 Info:</strong> {len(updates_available)} package memiliki versi terbaru.<br>
+            <span style="font-size: 12px;">Klik tombol <strong>"🔄 Update All"</strong> untuk mengupdate secara otomatis.</span>
         </div>
         """
 
@@ -181,6 +257,11 @@ def check_all_packages() -> str:
     html += "</div>"
 
     return html
+
+
+def check_and_update_all() -> str:
+    """Wrapper function untuk auto-update."""
+    return check_all_packages(auto_update=True)
 
 
 if __name__ == "__main__":
