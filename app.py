@@ -35,7 +35,7 @@ SAVE_FOLDER = os.getenv("SAVE_FOLDER", "hasil_rekaman")
 # Impor modul lokal
 from modules.recorder_manager import RecorderManager
 from modules.state_manager import load_state
-from modules.library_checker import check_all_packages
+from modules.library_checker import check_all_packages, check_and_update_all
 
 # Inisialisasi Perekam dengan konfigurasi dari environment
 recorder = RecorderManager(save_folder=SAVE_FOLDER, check_interval=CHECK_INTERVAL)
@@ -297,13 +297,21 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
         # Tab kedua: Library Checker
         with gr.TabItem("📦 Library Checker"):
             gr.Markdown("### Cek Versi Library")
-            gr.Markdown("Halaman ini menampilkan versi library yang terinstall dan versi terbaru dari PyPI.")
+            gr.Markdown("Halaman ini menampilkan versi library yang terinstall dan versi terbaru dari PyPI. Klik **Update All** untuk mengupdate semua library yang sudah terinstall.")
 
             library_html = gr.HTML(value=check_all_packages)
 
-            btn_refresh_lib = gr.Button("🔄 Refresh", variant="secondary")
+            with gr.Row():
+                btn_refresh_lib = gr.Button("🔄 Refresh", variant="secondary")
+                btn_update_lib = gr.Button("⬆️ Update All", variant="primary")
+
             btn_refresh_lib.click(
-                fn=lambda: check_all_packages(),
+                fn=lambda: check_all_packages(auto_update=False),
+                outputs=[library_html]
+            )
+
+            btn_update_lib.click(
+                fn=check_and_update_all,
                 outputs=[library_html]
             )
 
