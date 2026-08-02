@@ -35,6 +35,7 @@ SAVE_FOLDER = os.getenv("SAVE_FOLDER", "hasil_rekaman")
 # Impor modul lokal
 from modules.recorder_manager import RecorderManager
 from modules.state_manager import load_state
+from modules.library_checker import check_all_packages
 
 # Inisialisasi Perekam dengan konfigurasi dari environment
 recorder = RecorderManager(save_folder=SAVE_FOLDER, check_interval=CHECK_INTERVAL)
@@ -221,73 +222,90 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
         """
     )
 
-    # Indikator Status Real-time
-    status_html = gr.HTML(value=refresh_status, every=1.0)
+    # Tab navigasi
+    with gr.Tabs():
+        # Tab utama: Kontrol Rekaman
+        with gr.TabItem("🎙️ Rekaman"):
+            # Indikator Status Real-time
+            status_html = gr.HTML(value=refresh_status, every=1.0)
 
-    # Dashboard Statistik
-    dashboard_html = gr.HTML(value=refresh_dashboard, every=1.0)
+            # Dashboard Statistik
+            dashboard_html = gr.HTML(value=refresh_dashboard, every=1.0)
 
-    with gr.Row():
-        with gr.Column(scale=1):
-            gr.Markdown("### ⚙️ Kontrol Rekaman")
-
-            # Pilihan Mode
-            mode_choice = gr.Radio(
-                choices=["Rekam Live", "Rekam VOD"],
-                value="Rekam Live",
-                label="Mode Rekaman"
-            )
-
-            # Input URL
-            url_field = gr.Textbox(
-                label="URL Channel Kick",
-                placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...",
-                value=DEFAULT_LIVE_CHANNEL,
-                visible=True
-            )
-
-            # Kualitas Video
-            video_quality = gr.Dropdown(
-                choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"],
-                value="480p",
-                label="Kualitas Video"
-            )
-
-            # Tombol Kontrol
             with gr.Row():
-                btn_start = gr.Button("Mulai Merekam", variant="primary")
-                btn_stop = gr.Button("Hentikan Rekaman", variant="stop")
+                with gr.Column(scale=1):
+                    gr.Markdown("### ⚙️ Kontrol Rekaman")
 
-            control_msg = gr.Label(value="Sistem siap.", label="Respons Sistem")
+                    # Pilihan Mode
+                    mode_choice = gr.Radio(
+                        choices=["Rekam Live", "Rekam VOD"],
+                        value="Rekam Live",
+                        label="Mode Rekaman"
+                    )
 
-        with gr.Column(scale=1.5):
-            gr.Markdown("### 📄 Live Logs")
-            # Textbox Log Real-time
-            log_box = gr.Textbox(
-                label="Proses Output (stdout/stderr)",
-                value=read_logs,
-                every=1.0,
-                lines=15,
-                max_lines=30
+                    # Input URL
+                    url_field = gr.Textbox(
+                        label="URL Channel Kick",
+                        placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...",
+                        value=DEFAULT_LIVE_CHANNEL,
+                        visible=True
+                    )
+
+                    # Kualitas Video
+                    video_quality = gr.Dropdown(
+                        choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"],
+                        value="480p",
+                        label="Kualitas Video"
+                    )
+
+                    # Tombol Kontrol
+                    with gr.Row():
+                        btn_start = gr.Button("Mulai Merekam", variant="primary")
+                        btn_stop = gr.Button("Hentikan Rekaman", variant="stop")
+
+                    control_msg = gr.Label(value="Sistem siap.", label="Respons Sistem")
+
+                with gr.Column(scale=1.5):
+                    gr.Markdown("### 📄 Live Logs")
+                    # Textbox Log Real-time
+                    log_box = gr.Textbox(
+                        label="Proses Output (stdout/stderr)",
+                        value=read_logs,
+                        every=1.0,
+                        lines=15,
+                        max_lines=30
+                    )
+
+            # Event binding untuk tab rekaman
+            mode_choice.change(
+                fn=on_mode_change,
+                inputs=[mode_choice],
+                outputs=[url_field, video_quality]
             )
 
-    # Event binding
-    mode_choice.change(
-        fn=on_mode_change,
-        inputs=[mode_choice],
-        outputs=[url_field, video_quality]
-    )
-    
-    btn_start.click(
-        fn=handle_start,
-        inputs=[mode_choice, url_field, video_quality],
-        outputs=[control_msg]
-    )
-    
-    btn_stop.click(
-        fn=handle_stop,
-        outputs=[control_msg]
-    )
+            btn_start.click(
+                fn=handle_start,
+                inputs=[mode_choice, url_field, video_quality],
+                outputs=[control_msg]
+            )
+
+            btn_stop.click(
+                fn=handle_stop,
+                outputs=[control_msg]
+            )
+
+        # Tab kedua: Library Checker
+        with gr.TabItem("📦 Library Checker"):
+            gr.Markdown("### Cek Versi Library")
+            gr.Markdown("Halaman ini menampilkan versi library yang terinstall dan versi terbaru dari PyPI.")
+
+            library_html = gr.HTML(value=check_all_packages)
+
+            btn_refresh_lib = gr.Button("🔄 Refresh", variant="secondary")
+            btn_refresh_lib.click(
+                fn=lambda: check_all_packages(),
+                outputs=[library_html]
+            )
 
 if __name__ == "__main__":
     # HF Spaces membutuhkan binding host 0.0.0.0 dan port 7860
