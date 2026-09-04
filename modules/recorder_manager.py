@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlparse
 from modules.state_manager import save_state, clear_state
 from modules.uploader import upload_to_ia
-from modules.utils import safe_remove_file
+from modules.utils import safe_remove_file, resolve_kick_vod_m3u8
 
 logger = logging.getLogger("Archiver.Recorder")
 
@@ -35,10 +35,12 @@ def validate_kick_url(url: str) -> tuple[bool, str]:
     if parsed.scheme not in ("http", "https"):
         return False, "URL harus menggunakan protokol http atau https."
 
-    # Cek domain - harus kick.com atau subdomain kick.com
+    # Cek domain - harus kick.com, subdomain kick.com, atau direct m3u8
     hostname = parsed.hostname or ""
+    if ".m3u8" in url.lower():
+        return True, ""
     if not (hostname == "kick.com" or hostname.endswith(".kick.com")):
-        return False, "Hanya URL dari kick.com yang didukung."
+        return False, "Hanya URL dari kick.com atau direct .m3u8 yang didukung."
 
     # Cek path tidak kosong (harus ada channel atau video)
     if not parsed.path or parsed.path == "/":
@@ -272,7 +274,10 @@ class RecorderManager:
                 self.active_url,
                 self.active_quality,
                 "-o", video_file,
-                "--retry-streams", "30"
+                "--retry-streams", "30",
+                "--retry-open", "3",
+                "--hls-live-restart",
+                "--stream-segment-threads", "2"
             ]
 
             logger.info(f"Menjalankan streamlink untuk memantau/merekam live...")
@@ -334,17 +339,22 @@ class RecorderManager:
         logger.info(f"Memulai perekaman VOD: {self.active_url}")
         timestamp = time.strftime("%Y%m%d_%H%M%S")
 
+        # Resolving URL VOD Kick jika input berupa link halaman kick.com
+        stream_target_url = self.active_url
+        if ".m3u8" not in stream_target_url.lower():
+            logger.info("Mencoba resolve direct master.m3u8 dari VOD Kick...")
+            resolved_m3u8, title = resolve_kick_vod_m3u8(self.active_url)
+            if resolved_m3u8:
+                stream_target_url = resolved_m3u8
+                logger.info(f"Direct stream URL berhasil didapat: {stream_target_url}")
+            else:
+                logger.warning("Gagal resolve direct m3u8 via API, mencoba fallback ke streamlink langsung.")
+
         # Parsing nama channel dari URL VOD
-        # Format: https://kick.com/rezaauditore/videos/019fb354-9260-78ec-b30b-f4ee13bcec73
         url_parts = self.active_url.strip("/").split("/")
-
-        # Nama channel di posisi kedua (setelah domain kick.com)
         channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
-
-        # Jika URL memiliki 3+ bagian, berarti ini VOD dengan format /channel/videos/id
         if len(url_parts) >= 3:
             channel_name = url_parts[1]
-
         if "?" in channel_name:
             channel_name = channel_name.split("?")[0]
 
@@ -353,12 +363,21 @@ class RecorderManager:
         # Update statistik saat mulai
         self._update_stats_start(vod_file)
 
+        # Mapping quality fallback
+        quality_arg = self.active_quality
+        if quality_arg in ("best", "worst"):
+            pass
+        elif "p" in quality_arg:
+            quality_arg = f"{quality_arg},best"
+
         cmd = [
             sys.executable, "-m", "streamlink",
-            self.active_url,
-            self.active_quality,
+            stream_target_url,
+            quality_arg,
             "-o", vod_file,
-            "--retry-streams", "30"
+            "--retry-streams", "30",
+            "--retry-open", "3",
+            "--stream-segment-threads", "2"
         ]
 
         try:

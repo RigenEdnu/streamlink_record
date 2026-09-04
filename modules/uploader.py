@@ -85,13 +85,15 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
         logger.info(f"Identifier: {ia_identifier}")
         logger.info(f"Halaman arsip: https://archive.org/details/{ia_identifier}")
         
-        # Eksekusi unggah massal
+        # Eksekusi unggah massal dengan retry dan sleep bawaan SDK
         r = upload(
             ia_identifier,
             files=files_to_upload,
             metadata=ia_metadata,
             access_key=IA_ACCESS_KEY,
             secret_key=IA_SECRET_KEY,
+            retries=5,
+            retries_sleep=10,
             verbose=True
         )
 

@@ -1,7 +1,117 @@
 import os
+import re
+import json
 import logging
+import urllib.request
+import urllib.error
+from typing import List, Tuple, Optional
 
 logger = logging.getLogger("Archiver.Utils")
+
+HTTP_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json"
+}
+
+
+def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Me-resolve URL VOD Kick (atau URL m3u8 langsung) ke direct master.m3u8 URL dan judul video.
+
+    :param url: URL VOD Kick atau direct .m3u8
+    :return: Tuple (m3u8_url, session_title)
+    """
+    if not url or not url.strip():
+        return None, None
+    url = url.strip()
+
+    # Jika sudah merupakan URL direct m3u8
+    if ".m3u8" in url:
+        return url, "Direct Stream"
+
+    # Parsing channel name dan video id/slug dari URL Kick
+    match = re.search(r"kick\.com/([^/]+)/videos?/([^/?#]+)", url, re.IGNORECASE)
+    if not match:
+        logger.warning(f"Format URL VOD Kick tidak dikenali: {url}")
+        return None, None
+
+    channel, video_ref = match.groups()
+
+    try:
+        api_url = f"https://kick.com/api/v2/channels/{channel}/videos"
+        req = urllib.request.Request(api_url, headers=HTTP_HEADERS)
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            videos = json.loads(resp.read().decode())
+
+        for v in videos:
+            vid_id = str(v.get("id", ""))
+            slug = str(v.get("slug", ""))
+            sub_vid = v.get("video") or {}
+            sub_id = str(sub_vid.get("id", ""))
+            sub_uuid = str(sub_vid.get("uuid", ""))
+
+            if (video_ref == vid_id or
+                video_ref == slug or
+                video_ref in slug or
+                video_ref == sub_id or
+                video_ref == sub_uuid):
+                source = v.get("source")
+                title = v.get("session_title", "Kick VOD")
+                logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
+                return source, title
+
+        logger.warning(f"Video {video_ref} tidak ditemukan di daftar VOD channel {channel}.")
+        return None, None
+    except Exception as e:
+        logger.error(f"Gagal resolve Kick VOD via API: {e}")
+        return None, None
+
+
+def parse_m3u8_variants(m3u8_url: str) -> List[str]:
+    """
+    Membaca master.m3u8 dan mem-parsing daftar resolusi/kualitas yang tersedia (termasuk 60fps).
+
+    :param m3u8_url: URL master .m3u8
+    :return: List nama varian resolusi, contoh: ['1080p60', '720p60', '480p', 'best', 'worst']
+    """
+    if not m3u8_url:
+        return ["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"]
+
+    try:
+        req = urllib.request.Request(m3u8_url, headers=HTTP_HEADERS)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            content = resp.read().decode()
+
+        variants = []
+        for line in content.splitlines():
+            if line.startswith("#EXT-X-STREAM-INF:"):
+                res_m = re.search(r"RESOLUTION=(\d+x\d+)", line)
+                fps_m = re.search(r"FRAME-RATE=([\d.]+)", line)
+                vid_m = re.search(r"VIDEO=\"([^\"]+)\"", line)
+
+                height = res_m.group(1).split("x")[1] if res_m else ""
+                fps = round(float(fps_m.group(1))) if fps_m else None
+
+                if height and fps:
+                    name = f"{height}p{fps}" if fps > 30 else f"{height}p"
+                elif vid_m:
+                    name = vid_m.group(1)
+                else:
+                    name = "source"
+
+                if name not in variants:
+                    variants.append(name)
+
+        if variants:
+            if "best" not in variants:
+                variants.insert(0, "best")
+            if "worst" not in variants:
+                variants.append("worst")
+            return variants
+    except Exception as e:
+        logger.warning(f"Gagal parsing master.m3u8 variants: {e}")
+
+    return ["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"]
 
 
 def safe_remove_file(file_path: str) -> bool:

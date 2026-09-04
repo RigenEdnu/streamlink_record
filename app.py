@@ -2,22 +2,17 @@ import os
 import sys
 import time
 import logging
+from logging.handlers import RotatingFileHandler
 import threading
 import gradio as gr
 
-# Setup logging ke console dan berkas app.log
+# Setup logging ke console dan berkas app.log dengan rotasi (maks 5MB, 2 cadangan)
 log_file = "app.log"
-if os.path.exists(log_file):
-    try:
-        os.remove(log_file)
-    except OSError:
-        pass
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     handlers=[
-        logging.FileHandler(log_file, encoding="utf-8"),
+        RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8"),
         logging.StreamHandler(sys.stdout)
     ]
 )
@@ -36,6 +31,7 @@ SAVE_FOLDER = os.getenv("SAVE_FOLDER", "hasil_rekaman")
 from modules.recorder_manager import RecorderManager
 from modules.state_manager import load_state
 from modules.library_checker import check_all_packages, check_and_update_all
+from modules.utils import resolve_kick_vod_m3u8, parse_m3u8_variants
 
 # Inisialisasi Perekam dengan konfigurasi dari environment
 recorder = RecorderManager(save_folder=SAVE_FOLDER, check_interval=CHECK_INTERVAL)
@@ -44,15 +40,34 @@ if not IA_ACCESS_KEY or not IA_SECRET_KEY:
     logger.warning("IA_ACCESS_KEY dan/atau IA_SECRET_KEY belum diisi di environment variables.")
 
 def read_logs() -> str:
-    """Membaca 100 baris terakhir dari berkas log."""
-    if os.path.exists(log_file):
-        try:
-            with open(log_file, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-                return "".join(lines[-100:])
-        except Exception as e:
-            return f"Gagal membaca log: {e}"
-    return "Log belum tersedia..."
+    """Membaca baris log penting (aktivitas sistem, perekaman, upload, dan error) dan mengabaikan spam segmen per detik."""
+    if not os.path.exists(log_file):
+        return "Log belum tersedia..."
+
+    # Kata kunci spam yang tidak perlu ditampilkan ke user UI
+    spam_patterns = [
+        "Writing stream to output",
+        "segment",
+        "Opening stream:",
+        "Streamlink] [",
+        "Starting playback",
+        "Reloading playlist",
+        "Available streams:"
+    ]
+
+    try:
+        filtered_lines = []
+        with open(log_file, "r", encoding="utf-8") as f:
+            for line in f:
+                # Lewati baris spam / chunk streamlink yang berulang-ulang
+                if any(p in line for p in spam_patterns):
+                    continue
+                filtered_lines.append(line)
+
+        # Ambil 60 baris log aktivitas penting terakhir
+        return "".join(filtered_lines[-60:]) if filtered_lines else "Belum ada aktivitas tercatat..."
+    except Exception as e:
+        return f"Gagal membaca log: {e}"
 
 def refresh_status() -> str:
     """Menampilkan status sistem dengan visualisasi HTML berwarna."""
@@ -183,9 +198,35 @@ def handle_stop() -> str:
 def on_mode_change(mode_ui: str):
     """Menyesuaikan visibilitas input URL dan nilai kualitas default secara dinamis."""
     if mode_ui == "Rekam Live":
-        return gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL), gr.update(value="480p")
+        return (
+            gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL),
+            gr.update(choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"], value="480p")
+        )
     else:
-        return gr.update(label="URL VOD", placeholder="Masukkan tautan VOD dari platform mana saja (Kick, Twitch, YouTube, dll)...", value=""), gr.update(value="1080p60")
+        return (
+            gr.update(label="URL VOD Kick / .m3u8", placeholder="Masukkan tautan VOD Kick (contoh: https://kick.com/rezaauditore/videos/uuid)...", value=""),
+            gr.update(choices=["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"], value="best")
+        )
+
+def check_vod_resolutions(url_input: str, current_mode: str):
+    """Mengecek varian resolusi yang tersedia dari master.m3u8 VOD Kick secara otomatis."""
+    if current_mode != "Rekam VOD" or not url_input.strip():
+        return gr.update()
+
+    url = url_input.strip()
+    m3u8_url = url
+    if ".m3u8" not in url:
+        resolved, _ = resolve_kick_vod_m3u8(url)
+        if resolved:
+            m3u8_url = resolved
+        else:
+            return gr.update()
+
+    variants = parse_m3u8_variants(m3u8_url)
+    if variants:
+        default_val = variants[1] if len(variants) > 1 and variants[0] == "best" else variants[0]
+        return gr.update(choices=variants, value=default_val)
+    return gr.update()
 
 # ==========================================
 # AUTO-RESUME PADA STARTUP
@@ -227,10 +268,10 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
         # Tab utama: Kontrol Rekaman
         with gr.TabItem("🎙️ Rekaman"):
             # Indikator Status Real-time
-            status_html = gr.HTML(value=refresh_status, every=1.0)
+            status_html = gr.HTML(value=refresh_status, every=3.0)
 
             # Dashboard Statistik
-            dashboard_html = gr.HTML(value=refresh_dashboard, every=1.0)
+            dashboard_html = gr.HTML(value=refresh_dashboard, every=3.0)
 
             with gr.Row():
                 with gr.Column(scale=1):
@@ -271,7 +312,7 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                     log_box = gr.Textbox(
                         label="Proses Output (stdout/stderr)",
                         value=read_logs,
-                        every=1.0,
+                        every=3.0,
                         lines=15,
                         max_lines=30
                     )
@@ -281,6 +322,13 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                 fn=on_mode_change,
                 inputs=[mode_choice],
                 outputs=[url_field, video_quality]
+            )
+
+            # Auto-detect resolusi & 60fps saat URL VOD diinput / di-paste
+            url_field.change(
+                fn=check_vod_resolutions,
+                inputs=[url_field, mode_choice],
+                outputs=[video_quality]
             )
 
             btn_start.click(
