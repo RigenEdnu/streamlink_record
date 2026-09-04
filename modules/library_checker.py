@@ -4,6 +4,7 @@ Terintegrasi dengan Gradio UI untuk Hugging Face Spaces.
 Dengan fitur auto-update untuk library yang sudah terinstall.
 """
 
+import os
 import subprocess
 import sys
 import json
@@ -77,6 +78,38 @@ def update_packages(packages: List[str]) -> Tuple[bool, str]:
         return False, str(e)
 
 
+def get_project_packages() -> List[str]:
+    """
+    Membaca semua package langsung dari berkas requirements.txt project secara dinamis,
+    ditambah dengan core dependencies yang relevan.
+    """
+    packages = []
+    req_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "requirements.txt")
+    if not os.path.exists(req_path):
+        req_path = "requirements.txt"
+
+    if os.path.exists(req_path):
+        try:
+            with open(req_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        # Ambil nama package (hilangkan version specifiers like ==, >=, dll)
+                        pkg_name = line.split("==")[0].split(">=")[0].split("<=")[0].split("~=")[0].split("[")[0].strip()
+                        if pkg_name and pkg_name not in packages:
+                            packages.append(pkg_name)
+        except Exception as e:
+            logger.error(f"Gagal membaca requirements.txt: {e}")
+
+    # Tambahkan dependensi inti umum jika belum ada
+    extra_deps = ["requests", "urllib3", "certifi"]
+    for dep in extra_deps:
+        if dep not in packages:
+            packages.append(dep)
+
+    return packages
+
+
 def check_all_packages(auto_update: bool = False) -> str:
     """
     Mengecek semua package dan mengembalikan hasil dalam format HTML.
@@ -84,17 +117,8 @@ def check_all_packages(auto_update: bool = False) -> str:
 
     Untuk ditampilkan langsung di Gradio UI.
     """
-    # Daftar library dari requirements.txt + dependencies penting
-    packages = [
-        "streamlink",
-        "internetarchive",
-        "gradio",
-        "requests",
-        "urllib3",
-        "certifi",
-        "pysocks",
-        "websocket-client",
-    ]
+    # Ambil daftar package secara dinamis dari requirements.txt
+    packages = get_project_packages()
 
     results: List[Dict] = []
     updates_available = []
