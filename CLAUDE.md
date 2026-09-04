@@ -41,6 +41,8 @@ docker run -p 7860:7860 \
 ## Environment Variables
 
 - `IA_ACCESS_KEY` / `IA_SECRET_KEY`: Internet Archive S3 API credentials.
+- `APP_PIN`: PIN/Password untuk mengunci akses web UI (opsional, jika dikosongkan tidak ada login lock).
+- `APP_USER`: Username untuk login PIN (default: `admin`).
 - `DEFAULT_LIVE_CHANNEL`: Initial Kick stream URL populated in the UI (default: `https://kick.com/rezaauditore`).
 - `CHECK_INTERVAL`: Stream polling interval in seconds (default: `60`).
 - `SAVE_FOLDER`: Local output folder for active recordings (default: `hasil_rekaman`).

@@ -22,6 +22,10 @@ logger = logging.getLogger("Archiver.Main")
 IA_ACCESS_KEY = os.getenv("IA_ACCESS_KEY", "")
 IA_SECRET_KEY = os.getenv("IA_SECRET_KEY", "")
 
+# Keamanan Akses: PIN / Password Proteksi
+APP_PIN = os.getenv("APP_PIN", "")
+APP_USER = os.getenv("APP_USER", "admin")
+
 # Konfigurasi dari environment variables (dengan nilai default)
 DEFAULT_LIVE_CHANNEL = os.getenv("DEFAULT_LIVE_CHANNEL", "https://kick.com/rezaauditore")
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))
@@ -654,9 +658,17 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
 if __name__ == "__main__":
     # HF Spaces membutuhkan binding host 0.0.0.0 dan port 7860
     # Parameter theme dan css diteruskan ke launch() sesuai standar Gradio modern
-    demo.queue().launch(
-        server_name="0.0.0.0",
-        server_port=7860,
-        css=custom_css,
-        theme=gr.themes.Soft(primary_hue="emerald", secondary_hue="indigo", neutral_hue="slate")
-    )
+    launch_kwargs = {
+        "server_name": "0.0.0.0",
+        "server_port": 7860,
+        "css": custom_css,
+        "theme": gr.themes.Soft(primary_hue="emerald", secondary_hue="indigo", neutral_hue="slate")
+    }
+
+    # Jika APP_PIN diisi di Hugging Face Secrets / env vars, aktifkan proteksi login
+    if APP_PIN:
+        launch_kwargs["auth"] = (APP_USER, APP_PIN)
+        launch_kwargs["auth_message"] = "🔒 Masukkan Kredensial untuk Mengakses Kick Stream Archiver"
+        logger.info(f"Proteksi autentikasi aktif untuk user '{APP_USER}'.")
+
+    demo.queue().launch(**launch_kwargs)
