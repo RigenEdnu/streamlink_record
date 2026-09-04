@@ -341,7 +341,7 @@ def handle_clean_storage() -> str:
 cached_channel_vods = []
 
 def fetch_and_render_vod_modal(channel_url: str):
-    """Mengambil daftar VOD channel untuk ditampilkan langsung sebagai pilihan visual (tanpa box terpisah)."""
+    """Mengambil daftar VOD channel dan merender kartu visual lengkap (thumbnail, badge, durasi)."""
     global cached_channel_vods
     channel_name = channel_url.strip("/").split("/")[-1].split("?")[0] if channel_url else "rezaauditore"
     vods = get_channel_vod_list(channel_name)
@@ -350,21 +350,49 @@ def fetch_and_render_vod_modal(channel_url: str):
     if not vods:
         return (
             gr.update(visible=True),
-            gr.update(choices=[], value=[]),
-            "⚠️ Tidak dapat memuat video channel."
+            """
+            <div style="text-align: center; padding: 25px; color: #64748b; background: #f8fafc; border-radius: 8px;">
+                <div style="font-size: 24px;">⚠️</div>
+                <div style="font-weight: 600; margin-top: 6px;">Tidak dapat memuat video channel.</div>
+            </div>
+            """,
+            gr.update(choices=[], value=[])
         )
 
+    cards_html = "<div style='max-height: 420px; overflow-y: auto; padding-right: 6px;'>"
     choices_list = []
-    for v in vods:
-        sub_tag = "⭐ SUB-ONLY" if v["is_sub_only"] else "🔓 PUBLIK"
-        # Label visual kaya informasi langsung di item checkbox
-        choice_label = f"[{sub_tag}] ⏱️ {v['duration_str']} • {v['title']} ({v['created_at']})"
+    for i, v in enumerate(vods):
+        sub_badge = '<span style="background: #f59e0b; color: white; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: bold;">⭐ Sub-Only</span>' if v["is_sub_only"] else '<span style="background: #10b981; color: white; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: bold;">🔓 Publik</span>'
+
+        choice_label = f"[{i+1}] {v['title'][:45]}... ({v['duration_str']})"
         choices_list.append((choice_label, v["vod_url"]))
+
+        cards_html += f"""
+        <div style="display: flex; gap: 12px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; margin-bottom: 8px; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+            <div style="position: relative; width: 110px; height: 62px; flex-shrink: 0;">
+                <img src="{v['thumbnail_url']}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 5px; background: #000;" />
+                <span style="position: absolute; bottom: 3px; right: 4px; background: rgba(0,0,0,0.8); color: white; font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 3px;">
+                    {v['duration_str']}
+                </span>
+            </div>
+            <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 2px;">
+                    <span style="font-size: 11px; font-weight: 800; color: #475569;">#{i+1}</span>
+                    {sub_badge}
+                    <span style="font-size: 11px; color: #94a3b8;">• {v['created_at']}</span>
+                </div>
+                <div style="font-size: 13px; font-weight: 600; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    {v['title']}
+                </div>
+            </div>
+        </div>
+        """
+    cards_html += "</div>"
 
     return (
         gr.update(visible=True),
-        gr.update(choices=choices_list, value=[]),
-        f"Ditemukan {len(vods)} video siap dipilih."
+        cards_html,
+        gr.update(choices=choices_list, value=[])
     )
 
 def handle_submit_batch_queue(selected_vod_urls: list, quality: str, output_format: str):
@@ -589,10 +617,10 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
             # ==========================================
             with gr.Group(visible=False) as modal_explore_vod:
                 gr.Markdown("---")
-                gr.Markdown("### 📺 Jelajah & Pilih Video Channel Kick")
-                modal_status_msg = gr.Markdown("Memuat video...")
+                gr.Markdown("### 📺 Jelajah Video Channel Kick (Daftar Video & Pilihan Batch)")
+                modal_cards_display = gr.HTML()
                 modal_vod_selector = gr.CheckboxGroup(
-                    label="Pilih Satu atau Banyak Video untuk Diunduh",
+                    label="Centang Video yang Ingin Diunduh",
                     choices=[],
                     value=[]
                 )
@@ -603,7 +631,7 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
             btn_explore_modal.click(
                 fn=fetch_and_render_vod_modal,
                 inputs=[url_field],
-                outputs=[modal_explore_vod, modal_vod_selector, modal_status_msg]
+                outputs=[modal_explore_vod, modal_cards_display, modal_vod_selector]
             )
 
             btn_close_modal.click(
