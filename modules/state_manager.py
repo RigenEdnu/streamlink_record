@@ -10,20 +10,21 @@ def get_state_file_path() -> str:
         return "/data/state.json"
     return os.path.abspath("state.json")
 
-def save_state(mode: str, url: str, quality: str, status: str) -> bool:
+def save_state(mode: str, url: str, quality: str, status: str, output_format: str = "mp4") -> bool:
     path = get_state_file_path()
     state = {
         "mode": mode,
         "url": url,
         "quality": quality,
-        "status": status
+        "status": status,
+        "output_format": output_format
     }
     try:
         # Buat direktori induk jika belum ada
         parent_dir = os.path.dirname(path)
         if parent_dir and not os.path.exists(parent_dir):
             os.makedirs(parent_dir, exist_ok=True)
-            
+
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=4)
         logger.info(f"State berhasil disimpan ke {path}: {state}")
@@ -35,7 +36,7 @@ def save_state(mode: str, url: str, quality: str, status: str) -> bool:
 def load_state() -> dict:
     path = get_state_file_path()
     if not os.path.exists(path):
-        return {"mode": "live", "url": "", "quality": "best", "status": "idle"}
+        return {"mode": "live", "url": "", "quality": "best", "status": "idle", "output_format": "mp4"}
     try:
         with open(path, "r", encoding="utf-8") as f:
             state = json.load(f)
@@ -43,7 +44,7 @@ def load_state() -> dict:
         return state
     except Exception as e:
         logger.error(f"Gagal memuat state dari {path}: {e}")
-        return {"mode": "live", "url": "", "quality": "best", "status": "idle"}
+        return {"mode": "live", "url": "", "quality": "best", "status": "idle", "output_format": "mp4"}
 
 def clear_state() -> bool:
-    return save_state("live", "", "best", "idle")
+    return save_state("live", "", "best", "idle", "mp4")

@@ -2,6 +2,7 @@ import os
 import re
 import json
 import logging
+import subprocess
 import urllib.request
 import urllib.error
 from typing import List, Tuple, Optional
@@ -14,20 +15,42 @@ HTTP_HEADERS = {
 }
 
 
-import os
-import re
-import json
-import logging
-import urllib.request
-import urllib.error
-from typing import List, Tuple, Optional
+def remux_ts_to_mp4(ts_path: str) -> Optional[str]:
+    """
+    Melakukan lossless remux dari .ts ke .mp4 menggunakan FFmpeg (-c copy).
+    Sangat cepat (hanya hitungan detik) dan menyisipkan +faststart untuk streaming web.
 
-logger = logging.getLogger("Archiver.Utils")
+    :param ts_path: Path berkas .ts yang sudah selesai diunduh.
+    :return: Path berkas .mp4 jika berhasil, atau None jika gagal.
+    """
+    if not ts_path or not os.path.exists(ts_path) or os.path.getsize(ts_path) == 0:
+        logger.error(f"Berkas .ts tidak valid untuk remux: {ts_path}")
+        return None
 
-HTTP_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "application/json"
-}
+    mp4_path = os.path.splitext(ts_path)[0] + ".mp4"
+    logger.info(f"[Remux] Mengubah wadah container .ts -> .mp4 (Lossless): {ts_path} -> {mp4_path}")
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", ts_path,
+        "-c", "copy",
+        "-movflags", "+faststart",
+        mp4_path
+    ]
+
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
+        if res.returncode == 0 and os.path.exists(mp4_path) and os.path.getsize(mp4_path) > 0:
+            logger.info(f"[Remux] Sukses membuat berkas MP4: {mp4_path} ({os.path.getsize(mp4_path)/(1024*1024):.1f} MB)")
+            # Hapus file .ts asli untuk menghemat ruang disk
+            safe_remove_file(ts_path)
+            return mp4_path
+        else:
+            logger.error(f"[Remux] FFmpeg gagal mengonversi ke MP4: {res.stderr}")
+            return None
+    except Exception as e:
+        logger.error(f"[Remux] Terjadi kesalahan saat remux FFmpeg: {e}")
+        return None
 
 
 def sniff_m3u8_with_playwright(url: str, timeout_sec: int = 15) -> Tuple[Optional[str], Optional[str]]:
@@ -75,7 +98,6 @@ def sniff_m3u8_with_playwright(url: str, timeout_sec: int = 15) -> Tuple[Optiona
                 page.goto(url, wait_until="domcontentloaded", timeout=timeout_sec * 1000)
                 page_title = page.title()
 
-                # Tunggu maksimal hingga m3u8 tertangkap atau timeout
                 import time
                 start_t = time.time()
                 while not found_m3u8 and (time.time() - start_t) < timeout_sec:

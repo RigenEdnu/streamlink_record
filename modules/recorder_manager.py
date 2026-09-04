@@ -1,6 +1,7 @@
 import os
 import sys
 import time
+import shutil
 import subprocess
 import threading
 import logging
@@ -8,7 +9,7 @@ import re
 from urllib.parse import urlparse
 from modules.state_manager import save_state, clear_state
 from modules.uploader import upload_to_ia
-from modules.utils import safe_remove_file, resolve_kick_vod_m3u8
+from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, remux_ts_to_mp4
 
 logger = logging.getLogger("Archiver.Recorder")
 
@@ -71,6 +72,7 @@ class RecorderManager:
         self.active_mode = None
         self.active_url = None
         self.active_quality = None
+        self.active_format = "mp4"
 
         self.active_process = None
         self.active_thread = None
@@ -133,12 +135,27 @@ class RecorderManager:
                     stats["file_size_bytes"] = file_size
                     stats["file_size_mb"] = round(file_size / (1024 * 1024), 2)
 
-                    # Hitung bitrate jika ada durasi
+                    # Hitung bitrate dan download speed jika ada durasi
                     if stats["duration_seconds"] > 0:
                         bitrate_kbps = (file_size * 8) / (stats["duration_seconds"] * 1000)
                         stats["bitrate_kbps"] = round(bitrate_kbps, 0)
+                        speed_mbps = (file_size / (1024 * 1024)) / stats["duration_seconds"]
+                        stats["speed_mbps"] = round(speed_mbps, 2)
                 except OSError:
                     pass
+
+            # Cek sisa storage disk container
+            try:
+                total_b, used_b, free_b = shutil.disk_usage(".")
+                stats["disk_total_gb"] = round(total_b / (1024 ** 3), 1)
+                stats["disk_used_gb"] = round(used_b / (1024 ** 3), 1)
+                stats["disk_free_gb"] = round(free_b / (1024 ** 3), 1)
+                stats["disk_used_pct"] = round((used_b / total_b) * 100, 1)
+            except Exception:
+                stats["disk_total_gb"] = 50.0
+                stats["disk_used_gb"] = 0.0
+                stats["disk_free_gb"] = 50.0
+                stats["disk_used_pct"] = 0.0
 
             return stats
 
@@ -162,7 +179,7 @@ class RecorderManager:
             self._start_time = None
             self._current_file = None
 
-    def start(self, mode: str, url: str, quality: str) -> bool:
+    def start(self, mode: str, url: str, quality: str, output_format: str = "mp4") -> bool:
         """
         Memulai proses perekaman di latar belakang (Live atau VOD).
         """
@@ -181,6 +198,7 @@ class RecorderManager:
             self.active_mode = mode
             self.active_url = url.strip()
             self.active_quality = quality.strip()
+            self.active_format = output_format.strip().lower()
             self.stop_event.clear()
 
             # Update status awal
@@ -190,7 +208,7 @@ class RecorderManager:
                 self._set_status("Merekam VOD...")
 
             # Simpan state ke berkas untuk persistence
-            save_state(self.active_mode, self.active_url, self.active_quality, "recording")
+            save_state(self.active_mode, self.active_url, self.active_quality, "recording", self.active_format)
 
             # Jalankan background thread
             self.active_thread = threading.Thread(
@@ -198,7 +216,7 @@ class RecorderManager:
                 daemon=True
             )
             self.active_thread.start()
-            logger.info(f"Background thread dimulai untuk mode={mode}, url={url}, quality={quality}")
+            logger.info(f"Background thread dimulai untuk mode={mode}, url={url}, quality={quality}, format={self.active_format}")
             return True
 
     def stop(self) -> bool:
@@ -308,10 +326,18 @@ class RecorderManager:
 
             # Cek hasil rekaman
             if os.path.exists(video_file) and os.path.getsize(video_file) > 0:
-                file_size = os.path.getsize(video_file)
+                # Jika user memilih format MP4, remux secara instan (-c copy)
+                final_upload_file = video_file
+                if getattr(self, "active_format", "mp4") == "mp4":
+                    self._set_status("Remuxing MP4...")
+                    mp4_out = remux_ts_to_mp4(video_file)
+                    if mp4_out and os.path.exists(mp4_out):
+                        final_upload_file = mp4_out
+
+                file_size = os.path.getsize(final_upload_file)
                 logger.info(f"Rekaman selesai (Streamer Offline / Putus). Memulai unggah ke Internet Archive...")
                 self._set_status("Mengunggah Live...")
-                upload_ok = upload_to_ia([video_file], "live", self.active_url)
+                upload_ok = upload_to_ia([final_upload_file], "live", self.active_url)
                 if upload_ok:
                     self._set_status("Sukses")
                     self._update_stats_success(file_size)
@@ -413,10 +439,18 @@ class RecorderManager:
 
         # Cek hasil rekaman
         if exit_code == 0 and os.path.exists(vod_file) and os.path.getsize(vod_file) > 0:
-            file_size = os.path.getsize(vod_file)
+            # Jika user memilih format MP4, remux secara instan (-c copy)
+            final_upload_file = vod_file
+            if getattr(self, "active_format", "mp4") == "mp4":
+                self._set_status("Remuxing MP4...")
+                mp4_out = remux_ts_to_mp4(vod_file)
+                if mp4_out and os.path.exists(mp4_out):
+                    final_upload_file = mp4_out
+
+            file_size = os.path.getsize(final_upload_file)
             logger.info("Pengunduhan VOD selesai. Memulai unggah ke Internet Archive...")
             self._set_status("Mengunggah VOD...")
-            upload_ok = upload_to_ia([vod_file], "vod", self.active_url)
+            upload_ok = upload_to_ia([final_upload_file], "vod", self.active_url)
             if upload_ok:
                 self._set_status("Sukses")
                 self._update_stats_success(file_size)
@@ -425,7 +459,7 @@ class RecorderManager:
             else:
                 self._set_status("Error")
                 logger.error("Gagal mengunggah berkas VOD ke Internet Archive.")
-                save_state(self.active_mode, self.active_url, self.active_quality, "error")
+                save_state(self.active_mode, self.active_url, self.active_quality, "error", self.active_format)
         else:
             logger.error("Perekaman VOD gagal atau file kosong.")
             safe_remove_file(vod_file)

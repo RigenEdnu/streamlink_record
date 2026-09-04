@@ -32,6 +32,7 @@ from modules.recorder_manager import RecorderManager
 from modules.state_manager import load_state
 from modules.library_checker import check_all_packages, check_and_update_all
 from modules.utils import resolve_kick_vod_m3u8, parse_m3u8_variants
+from modules.uploader import get_archive_history
 
 # Inisialisasi Perekam dengan konfigurasi dari environment
 recorder = RecorderManager(save_folder=SAVE_FOLDER, check_interval=CHECK_INTERVAL)
@@ -70,22 +71,54 @@ def read_logs() -> str:
         return f"Gagal membaca log: {e}"
 
 def refresh_status() -> str:
-    """Menampilkan status sistem dengan visualisasi HTML berwarna."""
+    """Menampilkan status sistem dengan visualisasi modern, badge status beranimasi, dan warna elegan."""
     status = recorder.get_status()
-    color = "var(--body-text-color)"
 
+    # Tentukan badge warna dan icon
     if "Merekam" in status:
-        color = "#e67e22"  # Orange
+        bg_gradient = "linear-gradient(135deg, #ff416c, #ff4b2b)"
+        icon = "🔴"
+        dot_anim = "animation: pulse 1.5s infinite;"
     elif "Mengunggah" in status:
-        color = "#3498db"  # Blue
+        bg_gradient = "linear-gradient(135deg, #2193b0, #6dd5ed)"
+        icon = "☁️"
+        dot_anim = "animation: spin 2s linear infinite;"
+    elif "Remuxing" in status:
+        bg_gradient = "linear-gradient(135deg, #8e2de2, #4a00e0)"
+        icon = "⚡"
+        dot_anim = ""
     elif status == "Sukses":
-        color = "#2ecc71"  # Green
+        bg_gradient = "linear-gradient(135deg, #11998e, #38ef7d)"
+        icon = "✅"
+        dot_anim = ""
     elif status == "Error":
-        color = "#e74c3c"  # Red
+        bg_gradient = "linear-gradient(135deg, #eb3349, #f45c43)"
+        icon = "⚠️"
+        dot_anim = ""
+    else:
+        bg_gradient = "linear-gradient(135deg, #4b6cb7, #182848)"
+        icon = "💤"
+        dot_anim = ""
 
     return f"""
-    <div style="padding: 10px; border-radius: 8px; border: 1px solid {color}; background-color: rgba(0,0,0,0.05); text-align: center;">
-        <h3 style="margin: 0; font-family: sans-serif;">Status Sistem: <span style="color: {color}; font-weight: bold;">{status}</span></h3>
+    <style>
+        @keyframes pulse {{
+            0% {{ opacity: 1; transform: scale(1); }}
+            50% {{ opacity: 0.4; transform: scale(0.9); }}
+            100% {{ opacity: 1; transform: scale(1); }}
+        }}
+    </style>
+    <div style="background: {bg_gradient}; border-radius: 12px; padding: 14px 20px; color: white; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 15px rgba(0,0,0,0.12); margin-bottom: 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+            <span style="font-size: 20px; {dot_anim}">{icon}</span>
+            <div>
+                <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; opacity: 0.85; font-weight: 600;">Status Operasi</div>
+                <div style="font-size: 18px; font-weight: 700; margin-top: 2px;">{status}</div>
+            </div>
+        </div>
+        <div style="font-size: 12px; background: rgba(255,255,255,0.2); padding: 4px 12px; border-radius: 20px; backdrop-filter: blur(4px); font-weight: 500;">
+            Live Streamlink V2
+        </div>
     </div>
     """
 
@@ -97,78 +130,108 @@ def format_duration(seconds: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 def refresh_dashboard() -> str:
-    """Menampilkan dashboard statistik dengan visualisasi HTML."""
+    """Menampilkan dashboard statistik dengan visual modern cards, progress bar dinamis, dan storage meter."""
     stats = recorder.get_statistics()
-
-    # Warna berdasarkan status
-    if stats["is_recording"]:
-        border_color = "#e67e22"  # Orange
-        bg_color = "rgba(230, 126, 34, 0.1)"
-    else:
-        border_color = "#2ecc71"  # Green
-        bg_color = "rgba(46, 204, 113, 0.1)"
-
-    # Format durasi
     duration = format_duration(stats["duration_seconds"])
+    bitrate_display = f"{stats.get('bitrate_kbps', 0):.0f} kbps" if stats.get("bitrate_kbps") else "Standby"
+    speed_display = f"{stats.get('speed_mbps', 0):.2f} MB/s" if stats.get("speed_mbps") else "-"
 
-    # Bitrate display
-    bitrate_display = f"{stats.get('bitrate_kbps', 0):.0f} kbps" if stats.get("bitrate_kbps") else "-"
-
-    # Mode badge
     mode_badge = ""
     if stats["mode"] != "-":
-        mode_color = "#9b59b6" if stats["mode"] == "live" else "#3498db"
-        mode_label = "🔴 LIVE" if stats["mode"] == "live" else "📹 VOD"
-        mode_badge = f'<span style="background: {mode_color}; color: white; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-left: 8px;">{mode_label}</span>'
+        m_color = "#e74c3c" if stats["mode"] == "live" else "#3498db"
+        m_icon = "🔴" if stats["mode"] == "live" else "📹"
+        mode_badge = f'<span style="background: {m_color}; color: white; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; margin-left: 10px; letter-spacing: 0.5px;">{m_icon} {stats["mode"].upper()}</span>'
 
-    html = f"""
-    <div style="padding: 15px; border-radius: 12px; border: 2px solid {border_color}; background: {bg_color}; font-family: 'Segoe UI', sans-serif;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-            <h3 style="margin: 0; color: #2c3e50;">📊 Statistik Perekaman{mode_badge}</h3>
-            <span style="font-size: 12px; color: #7f8c8d;">Live Update</span>
-        </div>
-
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px;">
-            <!-- Duration -->
-            <div style="background: white; padding: 12px; border-radius: 8px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                <div style="font-size: 11px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 1px;">Durasi</div>
-                <div style="font-size: 24px; font-weight: bold; color: #2c3e50; margin-top: 5px;">{duration}</div>
+    # Progress bar animatif saat proses aktif
+    progress_html = ""
+    if stats["is_recording"]:
+        status_label = "Merekam & Mengunduh Stream" if stats["mode"] == "live" else "Mengunduh Berkas VOD"
+        progress_html = f"""
+        <div style="margin-top: 15px; padding: 12px 14px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px;">
+            <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #166534; margin-bottom: 6px;">
+                <span>🚀 {status_label}...</span>
+                <span>Speed: {speed_display}</span>
             </div>
-
-            <!-- File Size -->
-            <div style="background: white; padding: 12px; border-radius: 8px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                <div style="font-size: 11px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 1px;">Ukuran File</div>
-                <div style="font-size: 24px; font-weight: bold; color: #2c3e50; margin-top: 5px;">{stats["file_size_mb"]:.1f} <span style="font-size: 14px;">MB</span></div>
-            </div>
-
-            <!-- Bitrate -->
-            <div style="background: white; padding: 12px; border-radius: 8px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                <div style="font-size: 11px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 1px;">Bitrate</div>
-                <div style="font-size: 24px; font-weight: bold; color: #2c3e50; margin-top: 5px;">{bitrate_display}</div>
-            </div>
-
-            <!-- Sessions Today -->
-            <div style="background: white; padding: 12px; border-radius: 8px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                <div style="font-size: 11px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 1px;">Sesi Hari Ini</div>
-                <div style="font-size: 24px; font-weight: bold; color: #2c3e50; margin-top: 5px;">{stats["sessions_today"]}</div>
+            <div style="width: 100%; background-color: #dcfce7; border-radius: 6px; height: 8px; overflow: hidden;">
+                <div style="width: 100%; height: 100%; background: linear-gradient(90deg, #10b981 0%, #059669 50%, #10b981 100%); background-size: 200% 100%; animation: moveGradient 1.5s linear infinite;"></div>
             </div>
         </div>
+        """
 
-        <!-- Additional Info -->
-        <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid rgba(0,0,0,0.1);">
-            <div style="display: flex; justify-content: space-between; color: #7f8c8d; font-size: 13px;">
-                <div>🎬 <strong>Kualitas:</strong> {stats["quality"]}</div>
-                <div>📤 <strong>Total Upload:</strong> {stats["total_uploaded_mb"]:.1f} MB</div>
+    # Storage Bar Meter
+    disk_pct = stats.get("disk_used_pct", 0)
+    disk_free = stats.get("disk_free_gb", 0)
+    disk_total = stats.get("disk_total_gb", 0)
+    disk_color = "#10b981" if disk_pct < 80 else ("#f59e0b" if disk_pct < 90 else "#ef4444")
+
+    return f"""
+    <style>
+        @keyframes moveGradient {{
+            0% {{ background-position: 100% 0; }}
+            100% {{ background-position: -100% 0; }}
+        }}
+    </style>
+    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.04); margin-bottom: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; border-bottom: 1px solid #f1f5f9; padding-bottom: 12px;">
+            <div style="display: flex; align-items: center;">
+                <h3 style="margin: 0; color: #1e293b; font-size: 16px; font-weight: 700;">📊 Metrics Realtime</h3>
+                {mode_badge}
+            </div>
+            <div style="font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 6px;">
+                <span style="height: 8px; width: 8px; background-color: #10b981; border-radius: 50%; display: inline-block;"></span>
+                <span>Active Monitor</span>
+            </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;">
+            <!-- Durasi -->
+            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
+                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">⏱️ Durasi Rekam</div>
+                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{duration}</div>
+            </div>
+
+            <!-- Ukuran File -->
+            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
+                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">💾 Ukuran Berkas</div>
+                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{stats["file_size_mb"]:.1f} <span style="font-size: 13px; font-weight: 600; color: #64748b;">MB</span></div>
+            </div>
+
+            <!-- Bitrate & Kecepatan -->
+            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
+                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">⚡ Sinyal & Bitrate</div>
+                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{bitrate_display}</div>
+            </div>
+
+            <!-- Sesi Selesai -->
+            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
+                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">🎯 Sesi Hari Ini</div>
+                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{stats["sessions_today"]}</div>
+            </div>
+        </div>
+
+        {progress_html}
+
+        <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #f1f5f9; display: grid; grid-template-columns: 1fr 1fr; gap: 15px; font-size: 13px; color: #475569;">
+            <div>
+                🎬 <strong>Kualitas:</strong> <span style="color: #0f172a; font-weight: 600;">{stats["quality"]}</span> | 📤 <strong>Total Upload:</strong> <span style="color: #0f172a; font-weight: 600;">{stats["total_uploaded_mb"]:.1f} MB</span>
+            </div>
+            <div>
+                <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
+                    <span>💽 <strong>Disk Storage:</strong> {disk_free} GB Free / {disk_total} GB</span>
+                    <span>{disk_pct}%</span>
+                </div>
+                <div style="width: 100%; background-color: #e2e8f0; border-radius: 4px; height: 6px; overflow: hidden;">
+                    <div style="width: {disk_pct}%; background-color: {disk_color}; height: 100%;"></div>
+                </div>
             </div>
         </div>
     </div>
     """
-    return html
 
-def handle_start(mode_ui: str, url_input: str, quality: str) -> str:
+def handle_start(mode_ui: str, url_input: str, quality: str, output_format: str) -> str:
     """Membuka alur perekaman dari trigger UI."""
     mode = "live" if mode_ui == "Rekam Live" else "vod"
-    
+
     target_url = url_input.strip()
     if not target_url:
         if mode == "live":
@@ -176,10 +239,10 @@ def handle_start(mode_ui: str, url_input: str, quality: str) -> str:
         else:
             logger.error("Mulai rekaman gagal: URL VOD wajib diisi.")
             return "Gagal: URL VOD wajib diisi!"
-            
-    success = recorder.start(mode, target_url, quality)
+
+    success = recorder.start(mode, target_url, quality, output_format)
     if success:
-        logger.info(f"Perekaman dimulai via UI: mode={mode}, url={target_url}, kualitas={quality}")
+        logger.info(f"Perekaman dimulai via UI: mode={mode}, url={target_url}, kualitas={quality}, format={output_format}")
         return "Perekaman berhasil dimulai..."
     else:
         logger.warning("Gagal memulai perekaman. Mungkin ada proses lain yang berjalan.")
@@ -195,18 +258,64 @@ def handle_stop() -> str:
         logger.warning("Gagal menghentikan rekaman atau memang tidak ada rekaman berjalan.")
         return "Tidak ada rekaman aktif yang sedang berjalan."
 
-def on_mode_change(mode_ui: str):
-    """Menyesuaikan visibilitas input URL dan nilai kualitas default secara dinamis."""
-    if mode_ui == "Rekam Live":
-        return (
-            gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL),
-            gr.update(choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"], value="480p")
-        )
-    else:
-        return (
-            gr.update(label="URL VOD Kick / .m3u8", placeholder="Masukkan tautan VOD Kick (contoh: https://kick.com/rezaauditore/videos/uuid)...", value=""),
-            gr.update(choices=["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"], value="best")
-        )
+def render_archive_history() -> str:
+    """Menampilkan tabel riwayat arsip yang telah berhasil diunggah ke Internet Archive."""
+    history = get_archive_history()
+    if not history:
+        return """
+        <div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 10px; border: 1px dashed #cbd5e1;">
+            <div style="font-size: 28px; margin-bottom: 6px;">📂</div>
+            <div style="font-weight: 600;">Belum Ada Riwayat Arsip</div>
+            <div style="font-size: 12px; margin-top: 4px;">Video yang berhasil diunggah akan otomatis muncul di sini.</div>
+        </div>
+        """
+
+    rows_html = ""
+    for i, item in enumerate(history):
+        bg = "#ffffff" if i % 2 == 0 else "#f8fafc"
+        mode_pill = '<span style="background: #e74c3c; color: white; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">LIVE</span>' if item.get("mode") == "live" else '<span style="background: #3498db; color: white; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">VOD</span>'
+
+        rows_html += f"""
+        <tr style="background: {bg}; border-bottom: 1px solid #f1f5f9;">
+            <td style="padding: 12px 14px; font-size: 13px; color: #64748b;">{item.get('timestamp', '-')}</td>
+            <td style="padding: 12px 14px; text-align: center;">{mode_pill}</td>
+            <td style="padding: 12px 14px; font-size: 13.5px; font-weight: 600; color: #1e293b;">{item.get('title', 'Kick Stream')}</td>
+            <td style="padding: 12px 14px; font-size: 13px; text-align: center; font-weight: 600; color: #0f172a;">{item.get('file_size_mb', 0)} MB</td>
+            <td style="padding: 12px 14px; text-align: center;">
+                <a href="{item.get('ia_url')}" target="_blank" style="background: #10b981; color: white; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; display: inline-block;">
+                    🔗 Buka Archive.org
+                </a>
+            </td>
+        </tr>
+        """
+
+    return f"""
+    <div style="overflow-x: auto; border-radius: 10px; border: 1px solid #e2e8f0; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">
+        <table style="width: 100%; border-collapse: collapse; text-align: left; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+            <thead>
+                <tr style="background: #1e293b; color: white; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.5px;">
+                    <th style="padding: 12px 14px;">Waktu</th>
+                    <th style="padding: 12px 14px; text-align: center;">Mode</th>
+                    <th style="padding: 12px 14px;">Judul Rekaman</th>
+                    <th style="padding: 12px 14px; text-align: center;">Ukuran</th>
+                    <th style="padding: 12px 14px; text-align: center;">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {rows_html}
+            </tbody>
+        </table>
+    </div>
+    """
+
+def on_preset_selected(preset_name: str):
+    """Mengisi otomatis link channel favorit."""
+    presets = {
+        "Reza Auditore (Default)": "https://kick.com/rezaauditore"
+    }
+    if preset_name in presets:
+        return presets[preset_name]
+    return gr.update()
 
 def check_vod_resolutions(url_input: str, current_mode: str):
     """Mengecek varian resolusi yang tersedia dari master.m3u8 VOD Kick secara otomatis."""
@@ -237,11 +346,12 @@ def check_auto_resume():
         mode = state.get("mode", "live")
         url = state.get("url", "")
         quality = state.get("quality", "best")
-        
+        output_format = state.get("output_format", "mp4")
+
         if url:
             logger.info("=== AUTO-RESUME SYSTEM ===")
-            logger.info(f"Mendeteksi proses terputus sebelumnya. Mencoba melanjutkan: mode={mode}, url={url}, quality={quality}")
-            success = recorder.start(mode, url, quality)
+            logger.info(f"Mendeteksi proses terputus sebelumnya. Mencoba melanjutkan: mode={mode}, url={url}, quality={quality}, format={output_format}")
+            success = recorder.start(mode, url, quality, output_format)
             if success:
                 logger.info("Auto-resume berhasil dijalankan di latar belakang.")
             else:
@@ -255,11 +365,43 @@ threading.Thread(target=check_auto_resume, daemon=True).start()
 # ==========================================
 # GRADIO UI INTERFACE
 # ==========================================
-with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_hue="red", secondary_hue="amber", neutral_hue="slate")) as demo:
-    gr.Markdown(
+custom_css = """
+.gradio-container {
+    max-width: 1200px !important;
+    margin: 0 auto !important;
+}
+.header-banner {
+    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+    padding: 24px 28px;
+    border-radius: 14px;
+    color: white;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+}
+.header-title {
+    font-size: 24px;
+    font-weight: 800;
+    margin: 0 0 6px 0;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.header-desc {
+    color: #94a3b8;
+    font-size: 13.5px;
+    margin: 0;
+    line-height: 1.5;
+}
+"""
+
+with gr.Blocks(title="Kick Stream & VOD Archiver", css=custom_css, theme=gr.themes.Soft(primary_hue="emerald", secondary_hue="indigo", neutral_hue="slate")) as demo:
+    gr.HTML(
         """
-        # 🎥 Kick Stream & VOD Archiver V2
-        Aplikasi web otomatis untuk merekam siaran langsung dari **Kick.com** atau mengunduh VOD dari berbagai platform (Kick, Twitch, YouTube, dll) dan mengunggahnya secara permanen ke **Internet Archive (archive.org)**.
+        <div class="header-banner">
+            <h1 class="header-title">🎥 Kick Stream & VOD Archiver V2</h1>
+            <p class="header-desc">Automated system for recording live streams and downloading VODs from <strong>Kick.com</strong> directly into <strong>Internet Archive (archive.org)</strong> in pristine quality.</p>
+        </div>
         """
     )
 
@@ -277,12 +419,20 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                 with gr.Column(scale=1):
                     gr.Markdown("### ⚙️ Kontrol Rekaman")
 
-                    # Pilihan Mode
-                    mode_choice = gr.Radio(
-                        choices=["Rekam Live", "Rekam VOD"],
-                        value="Rekam Live",
-                        label="Mode Rekaman"
-                    )
+                    # Pilihan Mode & Preset Channel Favorit
+                    with gr.Row():
+                        mode_choice = gr.Radio(
+                            choices=["Rekam Live", "Rekam VOD"],
+                            value="Rekam Live",
+                            label="Mode Rekaman",
+                            scale=1
+                        )
+                        channel_preset = gr.Dropdown(
+                            choices=["Pilih Preset...", "Reza Auditore (Default)"],
+                            value="Pilih Preset...",
+                            label="⭐ Quick Channel",
+                            scale=1
+                        )
 
                     # Input URL
                     url_field = gr.Textbox(
@@ -292,12 +442,23 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                         visible=True
                     )
 
-                    # Kualitas Video
-                    video_quality = gr.Dropdown(
-                        choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"],
-                        value="480p",
-                        label="Kualitas Video"
-                    )
+                    with gr.Row():
+                        # Kualitas Video
+                        video_quality = gr.Dropdown(
+                            choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"],
+                            value="480p",
+                            label="Kualitas Video",
+                            scale=2
+                        )
+
+                        # Format Output Video (MP4 / TS)
+                        video_format = gr.Dropdown(
+                            choices=["mp4", "ts"],
+                            value="mp4",
+                            label="Format Output",
+                            info="MP4 disarankan",
+                            scale=1
+                        )
 
                     # Tombol Kontrol
                     with gr.Row():
@@ -318,6 +479,12 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                     )
 
             # Event binding untuk tab rekaman
+            channel_preset.change(
+                fn=on_preset_selected,
+                inputs=[channel_preset],
+                outputs=[url_field]
+            )
+
             mode_choice.change(
                 fn=on_mode_change,
                 inputs=[mode_choice],
@@ -333,7 +500,7 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
 
             btn_start.click(
                 fn=handle_start,
-                inputs=[mode_choice, url_field, video_quality],
+                inputs=[mode_choice, url_field, video_quality, video_format],
                 outputs=[control_msg]
             )
 
@@ -342,7 +509,20 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", theme=gr.themes.Soft(primary_
                 outputs=[control_msg]
             )
 
-        # Tab kedua: Library Checker
+        # Tab kedua: Riwayat Arsip
+        with gr.TabItem("📁 Riwayat Arsip"):
+            gr.Markdown("### 📜 Daftar Video Terunggah ke Internet Archive")
+            gr.Markdown("Daftar arsip yang berhasil diunggah secara otomatis. Klik tautan untuk memverifikasi atau menonton langsung di Archive.org.")
+
+            history_html = gr.HTML(value=render_archive_history)
+            btn_refresh_history = gr.Button("🔄 Refresh Riwayat", variant="secondary")
+
+            btn_refresh_history.click(
+                fn=render_archive_history,
+                outputs=[history_html]
+            )
+
+        # Tab ketiga: Library Checker
         with gr.TabItem("📦 Library Checker"):
             gr.Markdown("### Cek Versi Library")
             gr.Markdown("Halaman ini menampilkan versi library yang terinstall dan versi terbaru dari PyPI. Klik **Update All** untuk mengupdate semua library yang sudah terinstall.")

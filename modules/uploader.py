@@ -1,5 +1,6 @@
 import os
 import time
+import json
 import logging
 
 logger = logging.getLogger("Archiver.Uploader")
@@ -7,6 +8,42 @@ logger = logging.getLogger("Archiver.Uploader")
 # Ambil kredensial aman dari environment variables
 IA_ACCESS_KEY = os.environ.get("IA_ACCESS_KEY")
 IA_SECRET_KEY = os.environ.get("IA_SECRET_KEY")
+
+HISTORY_FILE = "archive_history.json"
+
+
+def get_archive_history() -> list:
+    """Membaca daftar riwayat arsip yang telah berhasil diunggah."""
+    if os.path.exists(HISTORY_FILE):
+        try:
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+    return []
+
+
+def add_to_archive_history(title: str, identifier: str, mode: str, file_size_mb: float, url: str):
+    """Menyimpan rekaman yang sukses diunggah ke riwayat."""
+    history = get_archive_history()
+    entry = {
+        "title": title,
+        "identifier": identifier,
+        "ia_url": f"https://archive.org/details/{identifier}",
+        "mode": mode,
+        "file_size_mb": round(file_size_mb, 1),
+        "target_url": url,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
+    }
+    # Sisipkan yang terbaru di paling atas, batasi 50 riwayat terakhir
+    history.insert(0, entry)
+    history = history[:50]
+    try:
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2)
+    except Exception as e:
+        logger.error(f"Gagal menyimpan riwayat arsip: {e}")
+
 
 def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
     """
@@ -117,6 +154,10 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
 
         if success:
             logger.info("BERHASIL! Berkas sukses diunggah ke Internet Archive.")
+            total_size_mb = sum(os.path.getsize(fp) for fp in files_to_upload if os.path.exists(fp)) / (1024 * 1024)
+            # Catat ke riwayat arsip
+            add_to_archive_history(title, ia_identifier, mode, total_size_mb, target_url)
+
             # Hapus file lokal setelah sukses upload
             for file_path in files_to_upload:
                 try:
