@@ -14,9 +14,91 @@ HTTP_HEADERS = {
 }
 
 
+import os
+import re
+import json
+import logging
+import urllib.request
+import urllib.error
+from typing import List, Tuple, Optional
+
+logger = logging.getLogger("Archiver.Utils")
+
+HTTP_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json"
+}
+
+
+def sniff_m3u8_with_playwright(url: str, timeout_sec: int = 15) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Menggunakan Playwright Headless Browser untuk mencegat (sniff) URL master .m3u8 langsung dari network traffic Kick.
+    Sama persis seperti cara kerja ekstensi IDM.
+
+    :param url: URL halaman VOD Kick
+    :param timeout_sec: Maksimal waktu tunggu network sniffing (detik)
+    :return: Tuple (m3u8_url, session_title)
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        logger.warning("Playwright belum terpasang. Lewati browser sniffer.")
+        return None, None
+
+    logger.info(f"[Sniffer] Membuka Playwright browser untuk menangkap m3u8 dari {url}...")
+    found_m3u8 = None
+    page_title = None
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+            )
+            context = browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            )
+            page = context.new_page()
+
+            # Mencegat semua request URL jaringan
+            def handle_request(request):
+                nonlocal found_m3u8
+                req_url = request.url
+                if ".m3u8" in req_url and ("master.m3u8" in req_url or "playlist.m3u8" in req_url or "stream.kick.com" in req_url):
+                    if not found_m3u8:
+                        logger.info(f"[Sniffer] Menemukan master .m3u8: {req_url}")
+                        found_m3u8 = req_url
+
+            page.on("request", handle_request)
+
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=timeout_sec * 1000)
+                page_title = page.title()
+
+                # Tunggu maksimal hingga m3u8 tertangkap atau timeout
+                import time
+                start_t = time.time()
+                while not found_m3u8 and (time.time() - start_t) < timeout_sec:
+                    page.wait_for_timeout(500)
+
+            except Exception as nav_e:
+                logger.debug(f"[Sniffer] Navigasi browser selesai/interrupted: {nav_e}")
+            finally:
+                browser.close()
+
+        if found_m3u8:
+            logger.info(f"[Sniffer] Berhasil menangkap direct stream m3u8: {found_m3u8}")
+            return found_m3u8, page_title or "Kick VOD"
+    except Exception as e:
+        logger.error(f"[Sniffer] Kesalahan saat menjalankan Playwright sniffer: {e}")
+
+    return None, None
+
+
 def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Me-resolve URL VOD Kick (atau URL m3u8 langsung) ke direct master.m3u8 URL dan judul video.
+    Menggunakan alur bertingkat: Direct API -> Deep Match -> Playwright Network Sniffer (IDM-like).
 
     :param url: URL VOD Kick, API Kick video URL, atau direct .m3u8
     :return: Tuple (m3u8_url, session_title)
@@ -46,43 +128,44 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
         except Exception as e:
             logger.debug(f"Direct v1/video/{uuid_str} lookup: {e}")
 
-    # 2. Parsing channel name dan video id/slug dari URL Kick
+    # 2. Parsing channel name dan video id/slug dari URL Kick via API list channel
     match = re.search(r"kick\.com/([^/]+)/videos?/([^/?#]+)", url, re.IGNORECASE)
-    if not match:
-        logger.warning(f"Format URL VOD Kick tidak dikenali: {url}")
-        return None, None
+    if match:
+        channel, video_ref = match.groups()
+        try:
+            api_url = f"https://kick.com/api/v2/channels/{channel}/videos"
+            req = urllib.request.Request(api_url, headers=HTTP_HEADERS)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                videos = json.loads(resp.read().decode())
 
-    channel, video_ref = match.groups()
+            for v in videos:
+                vid_id = str(v.get("id", ""))
+                slug = str(v.get("slug", ""))
+                sub_vid = v.get("video") or {}
+                sub_id = str(sub_vid.get("id", ""))
+                sub_uuid = str(sub_vid.get("uuid", ""))
 
-    try:
-        api_url = f"https://kick.com/api/v2/channels/{channel}/videos"
-        req = urllib.request.Request(api_url, headers=HTTP_HEADERS)
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            videos = json.loads(resp.read().decode())
+                if (video_ref == vid_id or
+                    video_ref == slug or
+                    video_ref in slug or
+                    video_ref == sub_id or
+                    video_ref == sub_uuid or
+                    (len(video_ref) > 8 and video_ref[:8] in slug)):
+                    source = v.get("source")
+                    title = v.get("session_title", "Kick VOD")
+                    logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
+                    return source, title
+        except Exception as e:
+            logger.debug(f"Gagal resolve Kick VOD via API list: {e}")
 
-        for v in videos:
-            vid_id = str(v.get("id", ""))
-            slug = str(v.get("slug", ""))
-            sub_vid = v.get("video") or {}
-            sub_id = str(sub_vid.get("id", ""))
-            sub_uuid = str(sub_vid.get("uuid", ""))
+    # 3. Fallback Ultimate: Gunakan Playwright Sniffer (menangkap network traffic seperti IDM)
+    logger.info("Mencoba fallback ke Playwright Sniffer untuk menangkap m3u8 dari browser network...")
+    sniffed_m3u8, title = sniff_m3u8_with_playwright(url)
+    if sniffed_m3u8:
+        return sniffed_m3u8, title
 
-            if (video_ref == vid_id or
-                video_ref == slug or
-                video_ref in slug or
-                video_ref == sub_id or
-                video_ref == sub_uuid or
-                (len(video_ref) > 8 and video_ref[:8] in slug)):
-                source = v.get("source")
-                title = v.get("session_title", "Kick VOD")
-                logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
-                return source, title
-
-        logger.warning(f"Video {video_ref} tidak ditemukan di daftar VOD channel {channel}.")
-        return None, None
-    except Exception as e:
-        logger.error(f"Gagal resolve Kick VOD via API: {e}")
-        return None, None
+    logger.warning(f"Video {url} tidak dapat di-resolve melalui API maupun Sniffer.")
+    return None, None
 
 
 def parse_m3u8_variants(m3u8_url: str) -> List[str]:
