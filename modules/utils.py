@@ -237,6 +237,96 @@ def parse_m3u8_variants(m3u8_url: str) -> List[str]:
     return ["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"]
 
 
+def clear_downloads_folder(folder_path: str = "hasil_rekaman") -> Tuple[int, float]:
+    """
+    Menghapus semua file download sementara yang ada di folder hasil rekaman untuk mengosongkan disk storage.
+
+    :param folder_path: Path folder rekaman
+    :return: Tuple (jumlah_file_terhapus, total_ukuran_mb_dibersihkan)
+    """
+    if not os.path.exists(folder_path):
+        return 0, 0.0
+
+    deleted_count = 0
+    cleaned_bytes = 0
+
+    try:
+        for filename in os.listdir(folder_path):
+            file_path = os.path.join(folder_path, filename)
+            if os.path.isfile(file_path):
+                try:
+                    file_size = os.path.getsize(file_path)
+                    os.remove(file_path)
+                    deleted_count += 1
+                    cleaned_bytes += file_size
+                    logger.info(f"[Storage Cleanup] Berkas dihapus: {file_path} ({file_size/(1024*1024):.1f} MB)")
+                except Exception as e:
+                    logger.error(f"[Storage Cleanup] Gagal menghapus {file_path}: {e}")
+    except Exception as e:
+        logger.error(f"[Storage Cleanup] Error membaca direktori {folder_path}: {e}")
+
+    cleaned_mb = round(cleaned_bytes / (1024 * 1024), 2)
+    return deleted_count, cleaned_mb
+
+
+def get_channel_vod_list(channel_name: str = "rezaauditore") -> List[dict]:
+    """
+    Mengambil daftar VOD terbaru lengkap dengan thumbnail, judul, durasi, dan status sub-only.
+
+    :param channel_name: Nama channel Kick
+    :return: List dictionary metadata video
+    """
+    channel_clean = channel_name.strip("/").split("/")[-1].split("?")[0]
+    api_url = f"https://kick.com/api/v2/channels/{channel_clean}/videos"
+    vod_list = []
+
+    try:
+        req = urllib.request.Request(api_url, headers=HTTP_HEADERS)
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode())
+
+        for v in data:
+            sub = v.get("video") or {}
+            duration_ms = v.get("duration", 0)
+            duration_sec = duration_ms // 1000 if duration_ms > 1000 else duration_ms
+            hours = duration_sec // 3600
+            mins = (duration_sec % 3600) // 60
+            secs = duration_sec % 60
+            duration_str = f"{hours:02d}:{mins:02d}:{secs:02d}" if hours > 0 else f"{mins:02d}:{secs:02d}"
+
+            # Cek status sub-only atau private
+            is_sub_only = bool(v.get("is_mature", False) or sub.get("is_private", False) or v.get("subscription_only", False))
+
+            # URL VOD resmi
+            slug = v.get("slug")
+            sub_uuid = sub.get("uuid")
+            vod_id = v.get("id")
+            video_ref = sub_uuid or slug or str(vod_id)
+            vod_web_url = f"https://kick.com/{channel_clean}/videos/{video_ref}"
+
+            # Thumbnail
+            thumb = v.get("thumbnail") or {}
+            thumb_url = thumb.get("src") or (thumb.get("url") if isinstance(thumb, dict) else str(thumb))
+            if not thumb_url or not thumb_url.startswith("http"):
+                thumb_url = "https://kick.com/favicon.ico"
+
+            vod_list.append({
+                "id": str(vod_id),
+                "title": v.get("session_title") or slug or "Kick VOD",
+                "duration_str": duration_str,
+                "created_at": v.get("created_at", "-")[:10],
+                "views": v.get("views", 0),
+                "is_sub_only": is_sub_only,
+                "thumbnail_url": thumb_url,
+                "vod_url": vod_web_url,
+                "source_m3u8": v.get("source")
+            })
+    except Exception as e:
+        logger.error(f"Gagal mengambil daftar VOD channel {channel_clean}: {e}")
+
+    return vod_list
+
+
 def safe_remove_file(file_path: str) -> bool:
     """
     Menghapus file dengan aman dan proper error handling.

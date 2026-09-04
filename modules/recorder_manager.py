@@ -78,6 +78,11 @@ class RecorderManager:
         self.active_thread = None
         self.stop_event = threading.Event()
 
+        # Batch Queue System (Opsi A: Download berikutnya berjalan paralel saat upload sebelumnya)
+        self.queue_lock = threading.Lock()
+        self.download_queue = []  # List of items: {"url": str, "quality": str, "format": str, "title": str}
+        self.active_upload_threads = []
+
         # Statistics tracking
         self._stats_lock = threading.Lock()
         self._start_time = None
@@ -257,6 +262,133 @@ class RecorderManager:
             clear_state()
             logger.info("Proses perekaman berhasil dihentikan sepenuhnya.")
             return True
+
+    def add_batch_to_queue(self, video_items: list, quality: str = "best", output_format: str = "mp4") -> int:
+        """
+        Menambahkan daftar video batch ke antrean download.
+        Setiap item: {"url": str, "title": str}
+        """
+        added = 0
+        with self.queue_lock:
+            for item in video_items:
+                self.download_queue.append({
+                    "url": item["url"],
+                    "title": item.get("title", "Kick VOD"),
+                    "quality": quality,
+                    "format": output_format,
+                    "status": "Menunggu"
+                })
+                added += 1
+
+        logger.info(f"[Batch Queue] {added} video ditambahkan ke antrean.")
+        # Jika belum ada rekaman aktif, mulai jalankan antrean
+        if not self.is_active():
+            threading.Thread(target=self._process_batch_queue, daemon=True).start()
+
+        return added
+
+    def get_queue_status(self) -> list:
+        with self.queue_lock:
+            return list(self.download_queue)
+
+    def _process_batch_queue(self):
+        """
+        Eksekusi antrean VOD dengan Pipeline Paralel (Opsi A):
+        Download video berikutnya berlangsung di background bersamaan dengan upload video sebelumnya.
+        """
+        while True:
+            current_item = None
+            with self.queue_lock:
+                # Cari item antrean pertama yang statusnya 'Menunggu'
+                for item in self.download_queue:
+                    if item["status"] == "Menunggu":
+                        current_item = item
+                        item["status"] = "Sedang Mengunduh"
+                        break
+
+            if not current_item or self.stop_event.is_set():
+                break
+
+            logger.info(f"[Batch Queue] Memproses antrean: {current_item['title']} ({current_item['url']})")
+            # Eksekusi download 1 VOD
+            success = self._download_single_vod_item(current_item)
+            with self.queue_lock:
+                current_item["status"] = "Selesai" if success else "Gagal"
+
+        with self.queue_lock:
+            # Bersihkan item yang sudah selesai/gagal jika antrean sudah beres
+            if not any(i["status"] in ("Menunggu", "Sedang Mengunduh") for i in self.download_queue):
+                self.download_queue.clear()
+        self._set_status("Idle")
+
+    def _download_single_vod_item(self, item: dict) -> bool:
+        """Helper untuk mendownload dan memicu upload paralel di background thread."""
+        target_url = item["url"]
+        quality = item.get("quality", "best")
+        output_format = item.get("format", "mp4")
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+
+        stream_target_url = target_url
+        if ".m3u8" not in stream_target_url.lower():
+            resolved, _ = resolve_kick_vod_m3u8(target_url)
+            if resolved:
+                stream_target_url = resolved
+
+        url_parts = target_url.strip("/").split("/")
+        channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
+        if len(url_parts) >= 3:
+            channel_name = url_parts[1]
+
+        vod_file = os.path.join(self.save_folder, f"kick_{channel_name}_vod_{timestamp}.ts")
+        self._update_stats_start(vod_file)
+        self._set_status(f"Mengunduh: {item['title'][:25]}...")
+
+        quality_arg = quality if quality in ("best", "worst") else f"{quality},best"
+        cmd = [
+            sys.executable, "-m", "streamlink",
+            stream_target_url,
+            quality_arg,
+            "-o", vod_file,
+            "--retry-streams", "30",
+            "--retry-open", "3",
+            "--stream-segment-threads", "2"
+        ]
+
+        try:
+            self.active_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            for line in self.active_process.stdout:
+                pass
+            self.active_process.wait()
+            exit_code = self.active_process.returncode
+        except Exception as e:
+            logger.error(f"Error streamlink batch: {e}")
+            return False
+        finally:
+            self.active_process = None
+
+        if exit_code == 0 and os.path.exists(vod_file) and os.path.getsize(vod_file) > 0:
+            final_file = vod_file
+            if output_format == "mp4":
+                self._set_status(f"Remuxing MP4: {item['title'][:20]}...")
+                mp4_out = remux_ts_to_mp4(vod_file)
+                if mp4_out and os.path.exists(mp4_out):
+                    final_file = mp4_out
+
+            file_size = os.path.getsize(final_file)
+            self._update_stats_success(file_size)
+
+            # Opsi A: Luncurkan proses upload di BACKGROUND THREAD agar download video berikutnya langsung mulai!
+            def async_upload(f_path, u_target):
+                logger.info(f"[Parallel Pipeline] Memulai background upload untuk {f_path}...")
+                upload_to_ia([f_path], "vod", u_target)
+
+            t_upload = threading.Thread(target=async_upload, args=(final_file, target_url), daemon=True)
+            t_upload.start()
+            self.active_upload_threads.append(t_upload)
+            return True
+
+        safe_remove_file(vod_file)
+        return False
 
     def _run_recording_loop(self):
         """

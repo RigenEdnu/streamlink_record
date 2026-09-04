@@ -31,7 +31,7 @@ SAVE_FOLDER = os.getenv("SAVE_FOLDER", "hasil_rekaman")
 from modules.recorder_manager import RecorderManager
 from modules.state_manager import load_state
 from modules.library_checker import check_all_packages, check_and_update_all
-from modules.utils import resolve_kick_vod_m3u8, parse_m3u8_variants
+from modules.utils import resolve_kick_vod_m3u8, parse_m3u8_variants, get_channel_vod_list, clear_downloads_folder
 from modules.uploader import get_archive_history
 
 # Inisialisasi Perekam dengan konfigurasi dari environment
@@ -321,14 +321,83 @@ def render_archive_history() -> str:
     </div>
     """
 
-def on_preset_selected(preset_name: str):
-    """Mengisi otomatis link channel favorit."""
-    presets = {
-        "Reza Auditore (Default)": "https://kick.com/rezaauditore"
-    }
-    if preset_name in presets:
-        return presets[preset_name]
-    return gr.update()
+def handle_clean_storage() -> str:
+    """Mengosongkan folder download lokal untuk membebaskan ruang disk."""
+    deleted, cleaned_mb = clear_downloads_folder(SAVE_FOLDER)
+    if deleted > 0:
+        return f"Berhasil menghapus {deleted} file sementara ({cleaned_mb} MB dibebaskan)."
+    return "Storage sudah bersih. Tidak ada file sementara yang ditemukan."
+
+# State penampung data VOD hasil fetch
+cached_channel_vods = []
+
+def fetch_and_render_vod_modal(channel_url: str):
+    """Mengambil daftar VOD channel untuk ditampilkan di dalam modal pop-up."""
+    global cached_channel_vods
+    channel_name = channel_url.strip("/").split("/")[-1].split("?")[0] if channel_url else "rezaauditore"
+    vods = get_channel_vod_list(channel_name)
+    cached_channel_vods = vods
+
+    if not vods:
+        return (
+            gr.update(visible=True),
+            """
+            <div style="text-align: center; padding: 30px; color: #64748b;">
+                <div style="font-size: 28px;">⚠️</div>
+                <div style="font-weight: bold; margin-top: 8px;">Tidak dapat memuat video channel.</div>
+                <div style="font-size: 12px;">Pastikan nama channel benar atau cek koneksi.</div>
+            </div>
+            """,
+            gr.update(choices=[])
+        )
+
+    cards_html = ""
+    choices_list = []
+    for v in vods:
+        sub_badge = '<span style="background: #f59e0b; color: white; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">⭐ Sub-Only</span>' if v["is_sub_only"] else '<span style="background: #10b981; color: white; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">🔓 Publik</span>'
+
+        choice_label = f"[{v['duration_str']}] {v['title'][:60]}"
+        choices_list.append((choice_label, v["vod_url"]))
+
+        cards_html += f"""
+        <div style="display: flex; gap: 14px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; margin-bottom: 10px; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+            <img src="{v['thumbnail_url']}" style="width: 120px; height: 68px; object-fit: cover; border-radius: 6px; background: #000;" />
+            <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
+                    {sub_badge}
+                    <span style="font-size: 12px; color: #64748b; font-weight: 600;">⏱️ {v['duration_str']}</span>
+                    <span style="font-size: 12px; color: #94a3b8;">• {v['created_at']}</span>
+                </div>
+                <div style="font-size: 13.5px; font-weight: 700; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    {v['title']}
+                </div>
+            </div>
+        </div>
+        """
+
+    return (
+        gr.update(visible=True),
+        cards_html,
+        gr.update(choices=choices_list, value=[])
+    )
+
+def handle_submit_batch_queue(selected_vod_urls: list, quality: str, output_format: str):
+    """Memasukkan video yang dipilih ke dalam antrean batch dan menutup modal."""
+    global cached_channel_vods
+    if not selected_vod_urls:
+        return gr.update(visible=False), "Tidak ada video yang dipilih."
+
+    items_to_add = []
+    for url in selected_vod_urls:
+        title = "Kick VOD"
+        for v in cached_channel_vods:
+            if v["vod_url"] == url:
+                title = v["title"]
+                break
+        items_to_add.append({"url": url, "title": title})
+
+    added_count = recorder.add_batch_to_queue(items_to_add, quality, output_format)
+    return gr.update(visible=False), f"Berhasil menambahkan {added_count} video ke antrean (Opsi A: Download & Upload Paralel aktif)."
 
 def check_vod_resolutions(url_input: str, current_mode: str):
     """Mengecek varian resolusi yang tersedia dari master.m3u8 VOD Kick secara otomatis."""
@@ -446,6 +515,7 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
                             label="⭐ Quick Channel",
                             scale=1
                         )
+                        btn_explore_modal = gr.Button("🔍 Jelajah VOD", variant="secondary", scale=1)
 
                     # Input URL
                     url_field = gr.Textbox(
@@ -473,10 +543,11 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
                             scale=1
                         )
 
-                    # Tombol Kontrol
+                    # Tombol Kontrol & Cleanup Storage
                     with gr.Row():
-                        btn_start = gr.Button("Mulai Merekam", variant="primary")
-                        btn_stop = gr.Button("Hentikan Rekaman", variant="stop")
+                        btn_start = gr.Button("Mulai Merekam", variant="primary", scale=2)
+                        btn_stop = gr.Button("Hentikan Rekaman", variant="stop", scale=1)
+                        btn_clean_storage = gr.Button("🧹 Bersihkan Storage", variant="secondary", scale=1)
 
                     control_msg = gr.Label(value="Sistem siap.", label="Respons Sistem")
 
@@ -520,6 +591,44 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
             btn_stop.click(
                 fn=handle_stop,
                 outputs=[control_msg]
+            )
+
+            btn_clean_storage.click(
+                fn=handle_clean_storage,
+                outputs=[control_msg]
+            )
+
+            # ==========================================
+            # MODAL POP-UP JELAJAH VOD CHANNEL
+            # ==========================================
+            with gr.Group(visible=False) as modal_explore_vod:
+                gr.Markdown("---")
+                gr.Markdown("### 📺 Jelajah Video Channel Kick (Pilih Banyak untuk Antrean Batch)")
+                modal_cards_display = gr.HTML()
+                modal_vod_selector = gr.CheckboxGroup(
+                    label="Pilih Video yang Ingin Diunduh",
+                    choices=[],
+                    value=[]
+                )
+                with gr.Row():
+                    btn_confirm_queue = gr.Button("🚀 Masukkan ke Antrean & Download Paralel", variant="primary", scale=2)
+                    btn_close_modal = gr.Button("❌ Tutup", variant="secondary", scale=1)
+
+            btn_explore_modal.click(
+                fn=fetch_and_render_vod_modal,
+                inputs=[url_field],
+                outputs=[modal_explore_vod, modal_cards_display, modal_vod_selector]
+            )
+
+            btn_close_modal.click(
+                fn=lambda: gr.update(visible=False),
+                outputs=[modal_explore_vod]
+            )
+
+            btn_confirm_queue.click(
+                fn=handle_submit_batch_queue,
+                inputs=[modal_vod_selector, video_quality, video_format],
+                outputs=[modal_explore_vod, control_msg]
             )
 
         # Tab kedua: Riwayat Arsip
