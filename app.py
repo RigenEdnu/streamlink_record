@@ -321,6 +321,15 @@ def render_archive_history() -> str:
     </div>
     """
 
+def on_preset_selected(preset_name: str):
+    """Mengisi otomatis link channel favorit."""
+    presets = {
+        "Reza Auditore (Default)": "https://kick.com/rezaauditore"
+    }
+    if preset_name in presets:
+        return presets[preset_name]
+    return gr.update()
+
 def handle_clean_storage() -> str:
     """Mengosongkan folder download lokal untuk membebaskan ruang disk."""
     deleted, cleaned_mb = clear_downloads_folder(SAVE_FOLDER)
