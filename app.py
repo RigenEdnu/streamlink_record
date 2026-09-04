@@ -258,6 +258,19 @@ def handle_stop() -> str:
         logger.warning("Gagal menghentikan rekaman atau memang tidak ada rekaman berjalan.")
         return "Tidak ada rekaman aktif yang sedang berjalan."
 
+def on_mode_change(mode_ui: str):
+    """Menyesuaikan visibilitas input URL dan nilai kualitas default secara dinamis."""
+    if mode_ui == "Rekam Live":
+        return (
+            gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL),
+            gr.update(choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"], value="480p")
+        )
+    else:
+        return (
+            gr.update(label="URL VOD Kick / .m3u8", placeholder="Masukkan tautan VOD Kick (contoh: https://kick.com/rezaauditore/videos/uuid)...", value=""),
+            gr.update(choices=["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"], value="best")
+        )
+
 def render_archive_history() -> str:
     """Menampilkan tabel riwayat arsip yang telah berhasil diunggah ke Internet Archive."""
     history = get_archive_history()
@@ -395,7 +408,7 @@ custom_css = """
 }
 """
 
-with gr.Blocks(title="Kick Stream & VOD Archiver", css=custom_css, theme=gr.themes.Soft(primary_hue="emerald", secondary_hue="indigo", neutral_hue="slate")) as demo:
+with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
     gr.HTML(
         """
         <div class="header-banner">
@@ -467,7 +480,7 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", css=custom_css, theme=gr.them
 
                     control_msg = gr.Label(value="Sistem siap.", label="Respons Sistem")
 
-                with gr.Column(scale=1.5):
+                with gr.Column(scale=2):
                     gr.Markdown("### 📄 Live Logs")
                     # Textbox Log Real-time
                     log_box = gr.Textbox(
@@ -545,4 +558,10 @@ with gr.Blocks(title="Kick Stream & VOD Archiver", css=custom_css, theme=gr.them
 
 if __name__ == "__main__":
     # HF Spaces membutuhkan binding host 0.0.0.0 dan port 7860
-    demo.queue().launch(server_name="0.0.0.0", server_port=7860)
+    # Parameter theme dan css diteruskan ke launch() sesuai standar Gradio modern
+    demo.queue().launch(
+        server_name="0.0.0.0",
+        server_port=7860,
+        css=custom_css,
+        theme=gr.themes.Soft(primary_hue="emerald", secondary_hue="indigo", neutral_hue="slate")
+    )
