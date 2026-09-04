@@ -18,7 +18,7 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Me-resolve URL VOD Kick (atau URL m3u8 langsung) ke direct master.m3u8 URL dan judul video.
 
-    :param url: URL VOD Kick atau direct .m3u8
+    :param url: URL VOD Kick, API Kick video URL, atau direct .m3u8
     :return: Tuple (m3u8_url, session_title)
     """
     if not url or not url.strip():
@@ -29,7 +29,24 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
     if ".m3u8" in url:
         return url, "Direct Stream"
 
-    # Parsing channel name dan video id/slug dari URL Kick
+    # 1. Coba ekstraksi UUID murni jika ada (misal format 8-4-4-4-12 hex)
+    uuid_match = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", url)
+    if uuid_match:
+        uuid_str = uuid_match.group(1)
+        try:
+            api_video_url = f"https://kick.com/api/v1/video/{uuid_str}"
+            req = urllib.request.Request(api_video_url, headers=HTTP_HEADERS)
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+                source = data.get("source")
+                if source:
+                    title = data.get("livestream", {}).get("session_title") or data.get("slug") or "Kick VOD"
+                    logger.info(f"Berhasil resolve single VOD by UUID '{title}': {source}")
+                    return source, title
+        except Exception as e:
+            logger.debug(f"Direct v1/video/{uuid_str} lookup: {e}")
+
+    # 2. Parsing channel name dan video id/slug dari URL Kick
     match = re.search(r"kick\.com/([^/]+)/videos?/([^/?#]+)", url, re.IGNORECASE)
     if not match:
         logger.warning(f"Format URL VOD Kick tidak dikenali: {url}")
@@ -54,7 +71,8 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
                 video_ref == slug or
                 video_ref in slug or
                 video_ref == sub_id or
-                video_ref == sub_uuid):
+                video_ref == sub_uuid or
+                (len(video_ref) > 8 and video_ref[:8] in slug)):
                 source = v.get("source")
                 title = v.get("session_title", "Kick VOD")
                 logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
