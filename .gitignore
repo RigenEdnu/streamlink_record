@@ -1,0 +1,47 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Caches and temporary directories
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local media and recordings
+hasil_rekaman/
+*.ts
+*.mp4
+*.mkv
+
+# Runtime state and logs
+app.log*
+*.log
+state.json
+queue_state.json
+archive_history.json
+
+# Screenshots and binary images
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.ico
+
+# Environments and dependencies
+venv/
+.venv/
+env/
+.env
+
+# IDE / Editor configs
+.vscode/
+.idea/
+.claude/
+*.swp
+*.swo
+
+# Project bridge metadata
+.origin_path

@@ -331,7 +331,7 @@ def handle_clean_storage() -> str:
 cached_channel_vods = []
 
 def fetch_and_render_vod_modal(channel_url: str):
-    """Mengambil daftar VOD channel untuk ditampilkan langsung sebagai pilihan visual (tanpa box terpisah)."""
+    """Mengambil daftar VOD channel dan memformat setiap item dengan Checkbox di samping kiri Thumbnail."""
     global cached_channel_vods
     channel_name = channel_url.strip("/").split("/")[-1].split("?")[0] if channel_url else "rezaauditore"
     vods = get_channel_vod_list(channel_name)
@@ -345,19 +345,16 @@ def fetch_and_render_vod_modal(channel_url: str):
         )
 
     choices_list = []
-    cards_html = []
     for v in vods:
         sub_tag = "⭐ SUB-ONLY" if v["is_sub_only"] else "🔓 PUBLIK"
         tag_color = "#fca5a5" if v["is_sub_only"] else "#86efac"
         tag_bg = "#7f1d1d" if v["is_sub_only"] else "#14532d"
-        choice_label = f"[{sub_tag}] ⏱️ {v['duration_str']} • {v['title']} ({v['created_at']})"
-        choices_list.append((choice_label, v["vod_url"]))
-
-        # Visual card dengan thumbnail di samping kiri
         thumb = v.get("thumbnail_url") or "https://kick.com/favicon.ico"
-        cards_html.append(f"""
-        <div class="vod-card-preview">
-            <img src="{thumb}" class="vod-thumb" alt="Thumbnail" loading="lazy" onerror="this.src='https://kick.com/favicon.ico';"/>
+
+        # Label terpadu: Thumbnail di samping kiri checkbox, metadata di kanan
+        item_html = f"""
+        <div class="vod-card-content">
+            <img src="{thumb}" class="vod-thumb" alt="Thumb" loading="lazy" onerror="this.src='https://kick.com/favicon.ico';"/>
             <div class="vod-meta">
                 <div class="vod-tags">
                     <span style="background: {tag_bg}; color: {tag_color}; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10px;">{sub_tag}</span>
@@ -367,18 +364,12 @@ def fetch_and_render_vod_modal(channel_url: str):
                 <div class="vod-title-text" title="{v['title']}">{v['title']}</div>
             </div>
         </div>
-        """)
-
-    preview_block = f"""
-    <div style="max-height: 280px; overflow-y: auto; padding-right: 6px; margin-bottom: 12px; border: 1px solid #1e293b; border-radius: 8px; padding: 8px; background: #060911;">
-        {"".join(cards_html)}
-    </div>
-    """
+        """
+        choices_list.append((item_html, v["vod_url"]))
 
     return (
         gr.update(visible=True),
         gr.update(choices=choices_list, value=[]),
-        preview_block,
         f"Ditemukan {len(vods)} video siap dipilih."
     )
 
@@ -494,19 +485,41 @@ custom_css = """
     font-weight: 600;
     color: #38bdf8;
 }
-.vod-card-preview {
+/* Styling khusus CheckboxGroup agar render Thumbnail & Metadata dalam 1 Baris Sejajar */
+.vod-checkbox-group label {
+    display: flex !important;
+    align-items: center !important;
+    gap: 14px !important;
+    background: #0b1120 !important;
+    border: 1px solid #1e293b !important;
+    border-radius: 8px !important;
+    padding: 10px 14px !important;
+    margin-bottom: 8px !important;
+    cursor: pointer !important;
+    transition: all 0.2s ease !important;
+}
+.vod-checkbox-group label:hover {
+    border-color: #38bdf8 !important;
+    background: #0f172a !important;
+}
+.vod-checkbox-group input[type="checkbox"] {
+    width: 18px !important;
+    height: 18px !important;
+    accent-color: #0284c7 !important;
+    cursor: pointer !important;
+    flex-shrink: 0 !important;
+    margin: 0 !important;
+}
+.vod-card-content {
     display: flex;
     align-items: center;
     gap: 14px;
-    background: #0b1120;
-    border: 1px solid #1e293b;
-    border-radius: 8px;
-    padding: 10px 14px;
-    margin-bottom: 8px;
+    width: 100%;
+    overflow: hidden;
 }
 .vod-thumb {
-    width: 120px;
-    height: 68px;
+    width: 110px;
+    height: 62px;
     object-fit: cover;
     border-radius: 6px;
     border: 1px solid #334155;
@@ -518,6 +531,7 @@ custom_css = """
     flex-direction: column;
     gap: 4px;
     overflow: hidden;
+    text-align: left;
 }
 .vod-tags {
     display: flex;
@@ -526,7 +540,7 @@ custom_css = """
     font-size: 11px;
 }
 .vod-title-text {
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 600;
     color: #f8fafc;
     white-space: nowrap;
@@ -534,7 +548,7 @@ custom_css = """
     text-overflow: ellipsis;
 }
 .vod-date {
-    font-size: 11.5px;
+    font-size: 11px;
     color: #64748b;
 }
 """
@@ -660,11 +674,11 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
                 gr.Markdown("---")
                 gr.Markdown("### 📺 Jelajah & Pilih Video Channel Reza Auditore")
                 modal_status_msg = gr.Markdown("Memuat video...")
-                vod_preview_display = gr.HTML(value="")
                 modal_vod_selector = gr.CheckboxGroup(
-                    label="Centang Video yang Ingin Diunduh",
+                    label="Pilih Video untuk Diunduh (Checkbox di samping thumbnail)",
                     choices=[],
-                    value=[]
+                    value=[],
+                    elem_classes=["vod-checkbox-group"]
                 )
                 with gr.Row():
                     btn_confirm_queue = gr.Button("🚀 Masukkan ke Antrean & Download Paralel", variant="primary", scale=2)
@@ -673,7 +687,7 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
             btn_explore_modal.click(
                 fn=fetch_and_render_vod_modal,
                 inputs=[url_field],
-                outputs=[modal_explore_vod, modal_vod_selector, vod_preview_display, modal_status_msg]
+                outputs=[modal_explore_vod, modal_vod_selector, modal_status_msg]
             )
 
             btn_close_modal.click(
