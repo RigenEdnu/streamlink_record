@@ -48,3 +48,40 @@ def load_state() -> dict:
 
 def clear_state() -> bool:
     return save_state("live", "", "best", "idle", "mp4")
+
+
+def get_queue_file_path() -> str:
+    if os.path.exists("/data") and os.path.isdir("/data"):
+        return "/data/queue_state.json"
+    return os.path.abspath("queue_state.json")
+
+
+def save_queue(queue_items: list) -> bool:
+    path = get_queue_file_path()
+    try:
+        parent_dir = os.path.dirname(path)
+        if parent_dir and not os.path.exists(parent_dir):
+            os.makedirs(parent_dir, exist_ok=True)
+
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(queue_items, f, indent=4)
+        return True
+    except Exception as e:
+        logger.error(f"Gagal menyimpan antrean ke {path}: {e}")
+        return False
+
+
+def load_queue() -> list:
+    path = get_queue_file_path()
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            items = json.load(f)
+            if isinstance(items, list):
+                return items
+        return []
+    except Exception as e:
+        logger.error(f"Gagal memuat antrean dari {path}: {e}")
+        return []
+

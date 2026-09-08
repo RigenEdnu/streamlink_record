@@ -6,8 +6,9 @@ import subprocess
 import threading
 import logging
 import re
+import signal
 from urllib.parse import urlparse
-from modules.state_manager import save_state, clear_state
+from modules.state_manager import save_state, clear_state, save_queue, load_queue
 from modules.uploader import upload_to_ia
 from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, remux_ts_to_mp4
 
@@ -78,10 +79,18 @@ class RecorderManager:
         self.active_thread = None
         self.stop_event = threading.Event()
 
-        # Batch Queue System (Opsi A: Download berikutnya berjalan paralel saat upload sebelumnya)
+        # Batch Queue System
         self.queue_lock = threading.Lock()
-        self.download_queue = []  # List of items: {"url": str, "quality": str, "format": str, "title": str}
+        self.download_queue = []
         self.active_upload_threads = []
+
+        # Restore saved queue state jika ada
+        saved_items = load_queue()
+        for item in saved_items:
+            # Item yang belum tuntas dikembalikan ke status 'Menunggu'
+            if item.get("status") in ("Menunggu", "Sedang Mengunduh", "Menunggu Retry"):
+                item["status"] = "Menunggu"
+                self.download_queue.append(item)
 
         # Statistics tracking
         self._stats_lock = threading.Lock()
@@ -238,15 +247,23 @@ class RecorderManager:
             logger.info("Menghentikan proses perekaman atas permintaan pengguna...")
             self.stop_event.set()
 
-            # Hentikan subprocess streamlink
+            # Hentikan subprocess streamlink beserta seluruh process group (termasuk FFmpeg child)
             if self.active_process:
                 try:
-                    logger.info("Mengirim sinyal terminasi ke subprocess streamlink...")
-                    self.active_process.terminate()
+                    logger.info("Mengirim sinyal terminasi ke process group streamlink...")
+                    if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                        os.killpg(os.getpgid(self.active_process.pid), signal.SIGTERM)
+                    else:
+                        self.active_process.terminate()
                     self.active_process.wait(timeout=5)
                     logger.info("Subprocess streamlink berhasil dihentikan.")
                 except subprocess.TimeoutExpired:
                     logger.warning("Subprocess tidak merespons terminasi. Mematikan paksa...")
+                    if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                        try:
+                            os.killpg(os.getpgid(self.active_process.pid), signal.SIGKILL)
+                        except OSError:
+                            pass
                     self.active_process.kill()
                 except OSError as e:
                     logger.error(f"Error saat menghentikan subprocess: {e}")
@@ -276,9 +293,11 @@ class RecorderManager:
                     "title": item.get("title", "Kick VOD"),
                     "quality": quality,
                     "format": output_format,
-                    "status": "Menunggu"
+                    "status": "Menunggu",
+                    "retry_count": 0
                 })
                 added += 1
+            save_queue(self.download_queue)
 
         logger.info(f"[Batch Queue] {added} video ditambahkan ke antrean.")
         # Jika belum ada rekaman aktif, mulai jalankan antrean
@@ -293,10 +312,24 @@ class RecorderManager:
 
     def _process_batch_queue(self):
         """
-        Eksekusi antrean VOD dengan Pipeline Paralel (Opsi A):
+        Eksekusi antrean VOD dengan Pipeline Paralel (Opsi A) & Persistent Retry:
         Download video berikutnya berlangsung di background bersamaan dengan upload video sebelumnya.
         """
         while True:
+            # Disk space guard: Cek sisa disk sebelum mengambil item antrean berikutnya
+            try:
+                _, _, free_bytes = shutil.disk_usage(self.save_folder)
+                free_gb = free_bytes / (1024 ** 3)
+                if free_gb < 5.0:
+                    logger.warning(f"[Disk Guard] Sisa disk rendah ({free_gb:.2f} GB < 5 GB). Menunggu upload selesai...")
+                    self._set_status("Menunggu Ruang Disk...")
+                    while free_gb < 5.0 and not self.stop_event.is_set():
+                        time.sleep(10)
+                        _, _, free_bytes = shutil.disk_usage(self.save_folder)
+                        free_gb = free_bytes / (1024 ** 3)
+            except Exception as e:
+                logger.debug(f"[Disk Guard] Gagal membaca sisa disk: {e}")
+
             current_item = None
             with self.queue_lock:
                 # Cari item antrean pertama yang statusnya 'Menunggu'
@@ -304,6 +337,7 @@ class RecorderManager:
                     if item["status"] == "Menunggu":
                         current_item = item
                         item["status"] = "Sedang Mengunduh"
+                        save_queue(self.download_queue)
                         break
 
             if not current_item or self.stop_event.is_set():
@@ -313,12 +347,34 @@ class RecorderManager:
             # Eksekusi download 1 VOD
             success = self._download_single_vod_item(current_item)
             with self.queue_lock:
-                current_item["status"] = "Selesai" if success else "Gagal"
+                if not success:
+                    # Cek retry jika download gagal
+                    current_item["retry_count"] = current_item.get("retry_count", 0) + 1
+                    if current_item["retry_count"] <= 3:
+                        current_item["status"] = "Menunggu Retry"
+                        logger.warning(f"[Batch Queue] Download gagal ({current_item['title']}). Schedule retry {current_item['retry_count']}/3...")
+                    else:
+                        current_item["status"] = "Gagal"
+                save_queue(self.download_queue)
 
         with self.queue_lock:
-            # Bersihkan item yang sudah selesai/gagal jika antrean sudah beres
-            if not any(i["status"] in ("Menunggu", "Sedang Mengunduh") for i in self.download_queue):
+            # Reset retry items yang terjadwal agar dicoba lagi
+            has_retries = False
+            for item in self.download_queue:
+                if item["status"] == "Menunggu Retry":
+                    item["status"] = "Menunggu"
+                    has_retries = True
+            save_queue(self.download_queue)
+
+        if has_retries and not self.stop_event.is_set():
+            time.sleep(15)  # Backoff delay sebelum memproses retry
+            return self._process_batch_queue()
+
+        with self.queue_lock:
+            # Bersihkan item jika semua antrean selesai
+            if not any(i["status"] in ("Menunggu", "Sedang Mengunduh", "Menunggu Retry") for i in self.download_queue):
                 self.download_queue.clear()
+                save_queue(self.download_queue)
         self._set_status("Idle")
 
     def _download_single_vod_item(self, item: dict) -> bool:
@@ -355,7 +411,14 @@ class RecorderManager:
         ]
 
         try:
-            self.active_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            self.active_process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True
+            )
             for line in self.active_process.stdout:
                 pass
             self.active_process.wait()
@@ -377,12 +440,32 @@ class RecorderManager:
             file_size = os.path.getsize(final_file)
             self._update_stats_success(file_size)
 
-            # Opsi A: Luncurkan proses upload di BACKGROUND THREAD agar download video berikutnya langsung mulai!
-            def async_upload(f_path, u_target):
-                logger.info(f"[Parallel Pipeline] Memulai background upload untuk {f_path}...")
-                upload_to_ia([f_path], "vod", u_target)
+            # Opsi A: Luncurkan proses upload di BACKGROUND THREAD dengan retry logic & backoff
+            def async_upload_with_retry(f_path, u_target, title_name):
+                logger.info(f"[Parallel Pipeline] Memulai background upload untuk {f_path} ({title_name})...")
+                max_upload_retries = 3
+                success = False
+                for attempt in range(1, max_upload_retries + 1):
+                    try:
+                        success = upload_to_ia([f_path], "vod", u_target)
+                        if success:
+                            logger.info(f"[Parallel Pipeline] Upload sukses ({title_name}) pada percobaan ke-{attempt}")
+                            break
+                    except Exception as upload_err:
+                        logger.error(f"[Parallel Pipeline] Upload exception ({title_name}) percobaan {attempt}: {upload_err}")
 
-            t_upload = threading.Thread(target=async_upload, args=(final_file, target_url), daemon=True)
+                    if attempt < max_upload_retries:
+                        backoff_sec = attempt * 20
+                        logger.warning(f"[Parallel Pipeline] Upload gagal. Retry {attempt}/{max_upload_retries} dalam {backoff_sec} detik...")
+                        time.sleep(backoff_sec)
+
+                if not success:
+                    logger.error(f"[Parallel Pipeline] Upload permanen gagal setelah {max_upload_retries}x percobaan: {f_path}")
+
+            # Prune thread yang sudah mati dari tracker
+            self.active_upload_threads = [t for t in self.active_upload_threads if t.is_alive()]
+
+            t_upload = threading.Thread(target=async_upload_with_retry, args=(final_file, target_url, item.get('title', 'Kick VOD')), daemon=True)
             t_upload.start()
             self.active_upload_threads.append(t_upload)
             return True
@@ -439,7 +522,8 @@ class RecorderManager:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
-                    bufsize=1
+                    bufsize=1,
+                    start_new_session=True
                 )
 
                 # Baca output streamlink secara real-time ke logger
@@ -544,7 +628,8 @@ class RecorderManager:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                bufsize=1
+                bufsize=1,
+                start_new_session=True
             )
 
             # Baca output streamlink secara real-time ke logger

@@ -3,6 +3,7 @@ import sys
 import time
 import logging
 from logging.handlers import RotatingFileHandler
+from collections import deque
 import threading
 import gradio as gr
 
@@ -45,12 +46,12 @@ if not IA_ACCESS_KEY or not IA_SECRET_KEY:
     logger.warning("IA_ACCESS_KEY dan/atau IA_SECRET_KEY belum diisi di environment variables.")
 
 def read_logs() -> str:
-    """Membaca baris log penting (aktivitas sistem, perekaman, upload, dan error) dan mengabaikan spam segmen per detik."""
+    """Membaca baris log penting dengan bounded deque ring buffer tanpa membaca seluruh riwayat ke memori."""
     if not os.path.exists(log_file):
         return "Log belum tersedia..."
 
     # Kata kunci spam yang tidak perlu ditampilkan ke user UI
-    spam_patterns = [
+    spam_patterns = (
         "Writing stream to output",
         "segment",
         "Opening stream:",
@@ -58,70 +59,73 @@ def read_logs() -> str:
         "Starting playback",
         "Reloading playlist",
         "Available streams:"
-    ]
+    )
 
     try:
-        filtered_lines = []
-        with open(log_file, "r", encoding="utf-8") as f:
+        # Gunakan bounded deque agar alokasi memori konstan (O(1))
+        recent_lines = deque(maxlen=60)
+        with open(log_file, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
-                # Lewati baris spam / chunk streamlink yang berulang-ulang
-                if any(p in line for p in spam_patterns):
-                    continue
-                filtered_lines.append(line)
+                if not any(p in line for p in spam_patterns):
+                    recent_lines.append(line)
 
-        # Ambil 60 baris log aktivitas penting terakhir
-        return "".join(filtered_lines[-60:]) if filtered_lines else "Belum ada aktivitas tercatat..."
+        return "".join(recent_lines) if recent_lines else "Belum ada aktivitas tercatat..."
     except Exception as e:
         return f"Gagal membaca log: {e}"
 
 def refresh_status() -> str:
-    """Menampilkan status sistem dengan visualisasi modern, badge status beranimasi, dan warna elegan."""
+    """Menampilkan status operasi dengan layout high-contrast anti-slop, clean typography & crisp border."""
     status = recorder.get_status()
 
-    # Tentukan badge warna dan icon
     if "Merekam" in status:
-        bg_gradient = "linear-gradient(135deg, #ff416c, #ff4b2b)"
+        badge_bg = "#dc2626"
+        badge_text = "#ffffff"
         icon = "🔴"
-        dot_anim = "animation: pulse 1.5s infinite;"
+        dot_style = "animation: pulse 1.5s infinite;"
     elif "Mengunggah" in status:
-        bg_gradient = "linear-gradient(135deg, #2193b0, #6dd5ed)"
+        badge_bg = "#0284c7"
+        badge_text = "#ffffff"
         icon = "☁️"
-        dot_anim = "animation: spin 2s linear infinite;"
+        dot_style = ""
     elif "Remuxing" in status:
-        bg_gradient = "linear-gradient(135deg, #8e2de2, #4a00e0)"
+        badge_bg = "#7c3aed"
+        badge_text = "#ffffff"
         icon = "⚡"
-        dot_anim = ""
+        dot_style = ""
     elif status == "Sukses":
-        bg_gradient = "linear-gradient(135deg, #11998e, #38ef7d)"
-        icon = "✅"
-        dot_anim = ""
+        badge_bg = "#059669"
+        badge_text = "#ffffff"
+        icon = "✓"
+        dot_style = ""
     elif status == "Error":
-        bg_gradient = "linear-gradient(135deg, #eb3349, #f45c43)"
+        badge_bg = "#b91c1c"
+        badge_text = "#ffffff"
         icon = "⚠️"
-        dot_anim = ""
+        dot_style = ""
     else:
-        bg_gradient = "linear-gradient(135deg, #4b6cb7, #182848)"
-        icon = "💤"
-        dot_anim = ""
+        badge_bg = "#334155"
+        badge_text = "#f8fafc"
+        icon = "•"
+        dot_style = ""
 
     return f"""
     <style>
         @keyframes pulse {{
-            0% {{ opacity: 1; transform: scale(1); }}
-            50% {{ opacity: 0.4; transform: scale(0.9); }}
-            100% {{ opacity: 1; transform: scale(1); }}
+            0% {{ opacity: 1; }}
+            50% {{ opacity: 0.3; }}
+            100% {{ opacity: 1; }}
         }}
     </style>
-    <div style="background: {bg_gradient}; border-radius: 12px; padding: 14px 20px; color: white; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 15px rgba(0,0,0,0.12); margin-bottom: 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px 18px; color: white; display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
         <div style="display: flex; align-items: center; gap: 12px;">
-            <span style="font-size: 20px; {dot_anim}">{icon}</span>
-            <div>
-                <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; opacity: 0.85; font-weight: 600;">Status Operasi</div>
-                <div style="font-size: 18px; font-weight: 700; margin-top: 2px;">{status}</div>
+            <span style="font-size: 14px; {dot_style}">{icon}</span>
+            <div style="display: flex; align-items: baseline; gap: 8px;">
+                <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #94a3b8; font-weight: 600;">STATUS</span>
+                <span style="font-size: 15px; font-weight: 700; color: #f8fafc;">{status}</span>
             </div>
         </div>
-        <div style="font-size: 12px; background: rgba(255,255,255,0.2); padding: 4px 12px; border-radius: 20px; backdrop-filter: blur(4px); font-weight: 500;">
-            Live Streamlink V2
+        <div style="font-size: 11px; background: {badge_bg}; color: {badge_text}; padding: 3px 10px; border-radius: 4px; font-weight: 700; letter-spacing: 0.5px;">
+            PIPELINE V2
         </div>
     </div>
     """
@@ -134,7 +138,7 @@ def format_duration(seconds: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 def refresh_dashboard() -> str:
-    """Menampilkan dashboard statistik dengan visual modern cards, progress bar dinamis, dan storage meter."""
+    """Menampilkan dashboard metrics dengan visual slate anti-slop, border kontras tinggi, typography rapi."""
     stats = recorder.get_statistics()
     duration = format_duration(stats["duration_seconds"])
     bitrate_display = f"{stats.get('bitrate_kbps', 0):.0f} kbps" if stats.get("bitrate_kbps") else "Standby"
@@ -142,27 +146,24 @@ def refresh_dashboard() -> str:
 
     mode_badge = ""
     if stats["mode"] != "-":
-        m_color = "#e74c3c" if stats["mode"] == "live" else "#3498db"
-        m_icon = "🔴" if stats["mode"] == "live" else "📹"
-        mode_badge = f'<span style="background: {m_color}; color: white; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; margin-left: 10px; letter-spacing: 0.5px;">{m_icon} {stats["mode"].upper()}</span>'
+        m_color = "#dc2626" if stats["mode"] == "live" else "#0284c7"
+        mode_badge = f'<span style="background: {m_color}; color: white; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 8px;">{stats["mode"].upper()}</span>'
 
-    # Progress bar animatif saat proses aktif
     progress_html = ""
     if stats["is_recording"]:
-        status_label = "Merekam & Mengunduh Stream" if stats["mode"] == "live" else "Mengunduh Berkas VOD"
+        status_label = "Merekam Live Channel" if stats["mode"] == "live" else "Mengunduh VOD"
         progress_html = f"""
-        <div style="margin-top: 15px; padding: 12px 14px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px;">
-            <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #166534; margin-bottom: 6px;">
-                <span>🚀 {status_label}...</span>
-                <span>Speed: {speed_display}</span>
+        <div style="margin-top: 14px; padding: 10px 14px; background: #0f172a; border: 1px solid #334155; border-radius: 6px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #38bdf8; margin-bottom: 6px;">
+                <span>{status_label}</span>
+                <span>{speed_display}</span>
             </div>
-            <div style="width: 100%; background-color: #dcfce7; border-radius: 6px; height: 8px; overflow: hidden;">
-                <div style="width: 100%; height: 100%; background: linear-gradient(90deg, #10b981 0%, #059669 50%, #10b981 100%); background-size: 200% 100%; animation: moveGradient 1.5s linear infinite;"></div>
+            <div style="width: 100%; background-color: #1e293b; border-radius: 3px; height: 5px; overflow: hidden;">
+                <div style="width: 100%; height: 100%; background: #38bdf8; animation: moveGradient 1.5s linear infinite;"></div>
             </div>
         </div>
         """
 
-    # Storage Bar Meter
     disk_pct = stats.get("disk_used_pct", 0)
     disk_free = stats.get("disk_free_gb", 0)
     disk_total = stats.get("disk_total_gb", 0)
@@ -171,62 +172,56 @@ def refresh_dashboard() -> str:
     return f"""
     <style>
         @keyframes moveGradient {{
-            0% {{ background-position: 100% 0; }}
-            100% {{ background-position: -100% 0; }}
+            0% {{ transform: translateX(-100%); }}
+            100% {{ transform: translateX(100%); }}
         }}
     </style>
-    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.04); margin-bottom: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; border-bottom: 1px solid #f1f5f9; padding-bottom: 12px;">
+    <div style="background: #0b1120; border: 1px solid #1e293b; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid #1e293b; padding-bottom: 10px;">
             <div style="display: flex; align-items: center;">
-                <h3 style="margin: 0; color: #1e293b; font-size: 16px; font-weight: 700;">📊 Metrics Realtime</h3>
+                <span style="color: #f8fafc; font-size: 13px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;">Realtime Telemetry</span>
                 {mode_badge}
             </div>
-            <div style="font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 6px;">
-                <span style="height: 8px; width: 8px; background-color: #10b981; border-radius: 50%; display: inline-block;"></span>
-                <span>Active Monitor</span>
+            <div style="font-size: 11px; color: #64748b; font-weight: 600;">
+                KUALITAS: <span style="color: #38bdf8;">{stats["quality"]}</span>
             </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;">
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;">
             <!-- Durasi -->
-            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
-                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">⏱️ Durasi Rekam</div>
-                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{duration}</div>
+            <div style="background: #0f172a; border: 1px solid #1e293b; padding: 12px; border-radius: 8px;">
+                <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px;">DURASI</div>
+                <div style="font-size: 18px; font-weight: 800; color: #f8fafc; margin-top: 4px; font-family: monospace;">{duration}</div>
             </div>
 
             <!-- Ukuran File -->
-            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
-                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">💾 Ukuran Berkas</div>
-                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{stats["file_size_mb"]:.1f} <span style="font-size: 13px; font-weight: 600; color: #64748b;">MB</span></div>
+            <div style="background: #0f172a; border: 1px solid #1e293b; padding: 12px; border-radius: 8px;">
+                <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px;">UKURAN LOKAL</div>
+                <div style="font-size: 18px; font-weight: 800; color: #f8fafc; margin-top: 4px; font-family: monospace;">{stats["file_size_mb"]:.1f} <span style="font-size: 11px; font-weight: 500; color: #64748b;">MB</span></div>
             </div>
 
-            <!-- Bitrate & Kecepatan -->
-            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
-                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">⚡ Sinyal & Bitrate</div>
-                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{bitrate_display}</div>
+            <!-- Bitrate -->
+            <div style="background: #0f172a; border: 1px solid #1e293b; padding: 12px; border-radius: 8px;">
+                <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px;">BITRATE</div>
+                <div style="font-size: 18px; font-weight: 800; color: #f8fafc; margin-top: 4px; font-family: monospace;">{bitrate_display}</div>
             </div>
 
-            <!-- Sesi Selesai -->
-            <div style="background: #f8fafc; border: 1px solid #edf2f7; padding: 14px; border-radius: 10px; text-align: center;">
-                <div style="font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">🎯 Sesi Hari Ini</div>
-                <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 6px;">{stats["sessions_today"]}</div>
+            <!-- Total Upload -->
+            <div style="background: #0f172a; border: 1px solid #1e293b; padding: 12px; border-radius: 8px;">
+                <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px;">TERUNGGAH</div>
+                <div style="font-size: 18px; font-weight: 800; color: #38bdf8; margin-top: 4px; font-family: monospace;">{stats["total_uploaded_mb"]:.0f} <span style="font-size: 11px; font-weight: 500; color: #64748b;">MB</span></div>
             </div>
         </div>
 
         {progress_html}
 
-        <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #f1f5f9; display: grid; grid-template-columns: 1fr 1fr; gap: 15px; font-size: 13px; color: #475569;">
-            <div>
-                🎬 <strong>Kualitas:</strong> <span style="color: #0f172a; font-weight: 600;">{stats["quality"]}</span> | 📤 <strong>Total Upload:</strong> <span style="color: #0f172a; font-weight: 600;">{stats["total_uploaded_mb"]:.1f} MB</span>
-            </div>
-            <div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
-                    <span>💽 <strong>Disk Storage:</strong> {disk_free} GB Free / {disk_total} GB</span>
-                    <span>{disk_pct}%</span>
-                </div>
-                <div style="width: 100%; background-color: #e2e8f0; border-radius: 4px; height: 6px; overflow: hidden;">
+        <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #1e293b; display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #64748b;">
+            <span>Sisa Storage Disk Space: <strong style="color: #f8fafc;">{disk_free} GB</strong> / {disk_total} GB</span>
+            <div style="display: flex; align-items: center; gap: 8px; width: 180px;">
+                <div style="width: 100%; background-color: #1e293b; border-radius: 3px; height: 5px; overflow: hidden;">
                     <div style="width: {disk_pct}%; background-color: {disk_color}; height: 100%;"></div>
                 </div>
+                <span style="font-size: 11px; font-weight: 600; color: #cbd5e1;">{disk_pct}%</span>
             </div>
         </div>
     </div>
@@ -263,59 +258,59 @@ def handle_stop() -> str:
         return "Tidak ada rekaman aktif yang sedang berjalan."
 
 def on_mode_change(mode_ui: str):
-    """Menyesuaikan visibilitas input URL dan nilai kualitas default secara dinamis."""
+    """Menyesuaikan label input dan nilai kualitas default secara dinamis."""
     if mode_ui == "Rekam Live":
         return (
-            gr.update(label="URL Channel Kick", placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...", value=DEFAULT_LIVE_CHANNEL),
+            gr.update(label="Target Channel Live", value=DEFAULT_LIVE_CHANNEL),
             gr.update(choices=["1080p60", "1080p", "720p60", "720p", "480p", "best", "worst"], value="480p")
         )
     else:
         return (
-            gr.update(label="URL VOD Kick / .m3u8", placeholder="Masukkan tautan VOD Kick (contoh: https://kick.com/rezaauditore/videos/uuid)...", value=""),
+            gr.update(label="Target VOD Kick / Direct .m3u8", placeholder="https://kick.com/rezaauditore/videos/... atau kosongkan untuk pilih dari daftar"),
             gr.update(choices=["best", "1080p60", "1080p", "720p60", "720p", "480p", "worst"], value="best")
         )
 
 def render_archive_history() -> str:
-    """Menampilkan tabel riwayat arsip yang telah berhasil diunggah ke Internet Archive."""
+    """Menampilkan tabel riwayat arsip yang telah berhasil diunggah dengan desain dark slate anti-slop."""
     history = get_archive_history()
     if not history:
         return """
-        <div style="text-align: center; padding: 30px; color: #64748b; background: #f8fafc; border-radius: 10px; border: 1px dashed #cbd5e1;">
-            <div style="font-size: 28px; margin-bottom: 6px;">📂</div>
-            <div style="font-weight: 600;">Belum Ada Riwayat Arsip</div>
+        <div style="text-align: center; padding: 40px; color: #64748b; background: #0b1120; border-radius: 8px; border: 1px dashed #1e293b;">
+            <div style="font-size: 20px; margin-bottom: 6px;">📂</div>
+            <div style="font-weight: 600; color: #cbd5e1;">Belum Ada Riwayat Arsip</div>
             <div style="font-size: 12px; margin-top: 4px;">Video yang berhasil diunggah akan otomatis muncul di sini.</div>
         </div>
         """
 
     rows_html = ""
     for i, item in enumerate(history):
-        bg = "#ffffff" if i % 2 == 0 else "#f8fafc"
-        mode_pill = '<span style="background: #e74c3c; color: white; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">LIVE</span>' if item.get("mode") == "live" else '<span style="background: #3498db; color: white; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">VOD</span>'
+        bg = "#0b1120" if i % 2 == 0 else "#0f172a"
+        mode_pill = '<span style="background: #7f1d1d; color: #fca5a5; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: bold;">LIVE</span>' if item.get("mode") == "live" else '<span style="background: #0c4a6e; color: #7dd3fc; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: bold;">VOD</span>'
 
         rows_html += f"""
-        <tr style="background: {bg}; border-bottom: 1px solid #f1f5f9;">
-            <td style="padding: 12px 14px; font-size: 13px; color: #64748b;">{item.get('timestamp', '-')}</td>
-            <td style="padding: 12px 14px; text-align: center;">{mode_pill}</td>
-            <td style="padding: 12px 14px; font-size: 13.5px; font-weight: 600; color: #1e293b;">{item.get('title', 'Kick Stream')}</td>
-            <td style="padding: 12px 14px; font-size: 13px; text-align: center; font-weight: 600; color: #0f172a;">{item.get('file_size_mb', 0)} MB</td>
-            <td style="padding: 12px 14px; text-align: center;">
-                <a href="{item.get('ia_url')}" target="_blank" style="background: #10b981; color: white; text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; display: inline-block;">
-                    🔗 Buka Archive.org
+        <tr style="background: {bg}; border-bottom: 1px solid #1e293b;">
+            <td style="padding: 10px 14px; font-size: 12px; color: #64748b; font-family: monospace;">{item.get('timestamp', '-')}</td>
+            <td style="padding: 10px 14px; text-align: center;">{mode_pill}</td>
+            <td style="padding: 10px 14px; font-size: 13px; font-weight: 600; color: #f8fafc;">{item.get('title', 'Kick Stream')}</td>
+            <td style="padding: 10px 14px; font-size: 12px; text-align: center; font-weight: 600; color: #cbd5e1; font-family: monospace;">{item.get('file_size_mb', 0)} MB</td>
+            <td style="padding: 10px 14px; text-align: center;">
+                <a href="{item.get('ia_url')}" target="_blank" style="background: #065f46; color: #6ee7b7; text-decoration: none; padding: 4px 10px; border-radius: 4px; font-size: 11px; font-weight: 600; display: inline-block;">
+                    ↗ Archive.org
                 </a>
             </td>
         </tr>
         """
 
     return f"""
-    <div style="overflow-x: auto; border-radius: 10px; border: 1px solid #e2e8f0; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">
-        <table style="width: 100%; border-collapse: collapse; text-align: left; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <div style="overflow-x: auto; border-radius: 8px; border: 1px solid #1e293b;">
+        <table style="width: 100%; border-collapse: collapse; text-align: left;">
             <thead>
-                <tr style="background: #1e293b; color: white; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.5px;">
-                    <th style="padding: 12px 14px;">Waktu</th>
-                    <th style="padding: 12px 14px; text-align: center;">Mode</th>
-                    <th style="padding: 12px 14px;">Judul Rekaman</th>
-                    <th style="padding: 12px 14px; text-align: center;">Ukuran</th>
-                    <th style="padding: 12px 14px; text-align: center;">Aksi</th>
+                <tr style="background: #0f172a; color: #94a3b8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #1e293b;">
+                    <th style="padding: 10px 14px;">Waktu</th>
+                    <th style="padding: 10px 14px; text-align: center;">Mode</th>
+                    <th style="padding: 10px 14px;">Judul Rekaman</th>
+                    <th style="padding: 10px 14px; text-align: center;">Ukuran</th>
+                    <th style="padding: 10px 14px; text-align: center;">Tautan</th>
                 </tr>
             </thead>
             <tbody>
@@ -324,15 +319,6 @@ def render_archive_history() -> str:
         </table>
     </div>
     """
-
-def on_preset_selected(preset_name: str):
-    """Mengisi otomatis link channel favorit."""
-    presets = {
-        "Reza Auditore (Default)": "https://kick.com/rezaauditore"
-    }
-    if preset_name in presets:
-        return presets[preset_name]
-    return gr.update()
 
 def handle_clean_storage() -> str:
     """Mengosongkan folder download lokal untuk membebaskan ruang disk."""
@@ -439,40 +425,63 @@ threading.Thread(target=check_auto_resume, daemon=True).start()
 # ==========================================
 custom_css = """
 .gradio-container {
-    max-width: 1200px !important;
+    max-width: 1280px !important;
     margin: 0 auto !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
 }
 .header-banner {
-    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-    padding: 24px 28px;
-    border-radius: 14px;
-    color: white;
+    background: #090d16;
+    border: 1px solid #1e293b;
+    padding: 24px 30px;
+    border-radius: 12px;
+    color: #f8fafc;
     margin-bottom: 20px;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.header-left {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
 }
 .header-title {
-    font-size: 24px;
-    font-weight: 800;
-    margin: 0 0 6px 0;
-    color: #ffffff;
+    font-size: 20px;
+    font-weight: 700;
+    margin: 0;
+    color: #f8fafc;
+    letter-spacing: -0.5px;
     display: flex;
     align-items: center;
     gap: 10px;
 }
 .header-desc {
     color: #94a3b8;
-    font-size: 13.5px;
+    font-size: 13px;
     margin: 0;
-    line-height: 1.5;
+}
+.header-badge {
+    background: #0f172a;
+    border: 1px solid #334155;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #38bdf8;
 }
 """
 
-with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
+with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
     gr.HTML(
         """
         <div class="header-banner">
-            <h1 class="header-title">🎥 Kick Stream & VOD Archiver V2</h1>
-            <p class="header-desc">Automated system for recording live streams and downloading VODs from <strong>Kick.com</strong> directly into <strong>Internet Archive (archive.org)</strong> in pristine quality.</p>
+            <div class="header-left">
+                <h1 class="header-title">🎥 Reza Auditore • Kick Archiver V2</h1>
+                <p class="header-desc">Automated Live Stream recorder & VOD pipeline to <strong>Internet Archive (archive.org)</strong></p>
+            </div>
+            <div class="header-badge">
+                🎯 Target: kick.com/rezaauditore
+            </div>
         </div>
         """
     )
@@ -491,27 +500,21 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
                 with gr.Column(scale=1):
                     gr.Markdown("### ⚙️ Kontrol Rekaman")
 
-                    # Pilihan Mode & Preset Channel Favorit
+                    # Pilihan Mode
                     with gr.Row():
                         mode_choice = gr.Radio(
                             choices=["Rekam Live", "Rekam VOD"],
                             value="Rekam Live",
-                            label="Mode Rekaman",
-                            scale=1
+                            label="Mode Rekaman (Target: kick.com/rezaauditore)",
+                            scale=2
                         )
-                        channel_preset = gr.Dropdown(
-                            choices=["Pilih Preset...", "Reza Auditore (Default)"],
-                            value="Pilih Preset...",
-                            label="⭐ Quick Channel",
-                            scale=1
-                        )
-                        btn_explore_modal = gr.Button("🔍 Jelajah VOD", variant="secondary", scale=1)
+                        btn_explore_modal = gr.Button("📺 Ambil Daftar VOD Reza", variant="secondary", scale=1)
 
-                    # Input URL
+                    # Input URL (Default Reza Auditore, bisa override jika perlu)
                     url_field = gr.Textbox(
-                        label="URL Channel Kick",
-                        placeholder="Masukkan tautan Channel Kick (contoh: https://kick.com/rezaauditore)...",
+                        label="Target Stream / VOD Kick",
                         value=DEFAULT_LIVE_CHANNEL,
+                        placeholder="https://kick.com/rezaauditore",
                         visible=True
                     )
 
@@ -553,12 +556,6 @@ with gr.Blocks(title="Kick Stream & VOD Archiver") as demo:
                     )
 
             # Event binding untuk tab rekaman
-            channel_preset.change(
-                fn=on_preset_selected,
-                inputs=[channel_preset],
-                outputs=[url_field]
-            )
-
             mode_choice.change(
                 fn=on_mode_change,
                 inputs=[mode_choice],
