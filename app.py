@@ -345,15 +345,40 @@ def fetch_and_render_vod_modal(channel_url: str):
         )
 
     choices_list = []
+    cards_html = []
     for v in vods:
         sub_tag = "⭐ SUB-ONLY" if v["is_sub_only"] else "🔓 PUBLIK"
-        # Label visual kaya informasi langsung di item checkbox
+        tag_color = "#fca5a5" if v["is_sub_only"] else "#86efac"
+        tag_bg = "#7f1d1d" if v["is_sub_only"] else "#14532d"
         choice_label = f"[{sub_tag}] ⏱️ {v['duration_str']} • {v['title']} ({v['created_at']})"
         choices_list.append((choice_label, v["vod_url"]))
+
+        # Visual card dengan thumbnail di samping kiri
+        thumb = v.get("thumbnail_url") or "https://kick.com/favicon.ico"
+        cards_html.append(f"""
+        <div class="vod-card-preview">
+            <img src="{thumb}" class="vod-thumb" alt="Thumbnail" loading="lazy" onerror="this.src='https://kick.com/favicon.ico';"/>
+            <div class="vod-meta">
+                <div class="vod-tags">
+                    <span style="background: {tag_bg}; color: {tag_color}; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10px;">{sub_tag}</span>
+                    <span style="color: #94a3b8; font-size: 11px; font-family: monospace;">⏱️ {v['duration_str']}</span>
+                    <span class="vod-date">📅 {v['created_at']}</span>
+                </div>
+                <div class="vod-title-text" title="{v['title']}">{v['title']}</div>
+            </div>
+        </div>
+        """)
+
+    preview_block = f"""
+    <div style="max-height: 280px; overflow-y: auto; padding-right: 6px; margin-bottom: 12px; border: 1px solid #1e293b; border-radius: 8px; padding: 8px; background: #060911;">
+        {"".join(cards_html)}
+    </div>
+    """
 
     return (
         gr.update(visible=True),
         gr.update(choices=choices_list, value=[]),
+        preview_block,
         f"Ditemukan {len(vods)} video siap dipilih."
     )
 
@@ -468,6 +493,49 @@ custom_css = """
     font-size: 12px;
     font-weight: 600;
     color: #38bdf8;
+}
+.vod-card-preview {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: #0b1120;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+}
+.vod-thumb {
+    width: 120px;
+    height: 68px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid #334155;
+    flex-shrink: 0;
+    background: #0f172a;
+}
+.vod-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow: hidden;
+}
+.vod-tags {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+}
+.vod-title-text {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.vod-date {
+    font-size: 11.5px;
+    color: #64748b;
 }
 """
 
@@ -590,10 +658,11 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
             # ==========================================
             with gr.Group(visible=False) as modal_explore_vod:
                 gr.Markdown("---")
-                gr.Markdown("### 📺 Jelajah & Pilih Video Channel Kick")
+                gr.Markdown("### 📺 Jelajah & Pilih Video Channel Reza Auditore")
                 modal_status_msg = gr.Markdown("Memuat video...")
+                vod_preview_display = gr.HTML(value="")
                 modal_vod_selector = gr.CheckboxGroup(
-                    label="Pilih Satu atau Banyak Video untuk Diunduh",
+                    label="Centang Video yang Ingin Diunduh",
                     choices=[],
                     value=[]
                 )
@@ -604,7 +673,7 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
             btn_explore_modal.click(
                 fn=fetch_and_render_vod_modal,
                 inputs=[url_field],
-                outputs=[modal_explore_vod, modal_vod_selector, modal_status_msg]
+                outputs=[modal_explore_vod, modal_vod_selector, vod_preview_display, modal_status_msg]
             )
 
             btn_close_modal.click(
