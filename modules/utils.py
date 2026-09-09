@@ -87,16 +87,27 @@ def sniff_m3u8_with_playwright(url: str, timeout_sec: int = 15) -> Tuple[Optiona
             def handle_request(request):
                 nonlocal found_m3u8
                 req_url = request.url
-                if ".m3u8" in req_url and ("master.m3u8" in req_url or "playlist.m3u8" in req_url or "stream.kick.com" in req_url):
+                if ".m3u8" in req_url:
                     if not found_m3u8:
                         logger.info(f"[Sniffer] Menemukan master .m3u8: {req_url}")
                         found_m3u8 = req_url
 
             page.on("request", handle_request)
+            page.on("response", lambda response: handle_request(response.request))
 
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=timeout_sec * 1000)
-                page_title = page.title()
+                page.goto(url, wait_until="commit", timeout=timeout_sec * 1000)
+                try:
+                    page_title = page.title()
+                except Exception:
+                    page_title = None
+
+                # Jika video butuh trigger play atau interaksi player
+                try:
+                    page.wait_for_selector("video", timeout=3000)
+                    page.evaluate("() => { const v = document.querySelector('video'); if (v) v.play(); }")
+                except Exception:
+                    pass
 
                 import time
                 start_t = time.time()

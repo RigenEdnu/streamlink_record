@@ -502,9 +502,20 @@ class RecorderManager:
             # Update statistik saat mulai
             self._update_stats_start(video_file)
 
+            # Resolve direct m3u8 via Playwright/API jika input URL bukan m3u8 langsung
+            stream_target_url = self.active_url
+            if ".m3u8" not in stream_target_url.lower():
+                logger.info(f"Mencoba resolve direct stream .m3u8 untuk Live: {self.active_url}")
+                resolved_m3u8, _ = resolve_kick_vod_m3u8(self.active_url)
+                if resolved_m3u8:
+                    stream_target_url = resolved_m3u8
+                    logger.info(f"Direct live stream URL berhasil didapat: {stream_target_url}")
+                else:
+                    logger.warning("Gagal menangkap m3u8 via Playwright/API, fallback ke URL channel langsung.")
+
             cmd = [
                 sys.executable, "-m", "streamlink",
-                self.active_url,
+                stream_target_url,
                 self.active_quality,
                 "-o", video_file,
                 "--retry-streams", "30",

@@ -331,7 +331,7 @@ def handle_clean_storage() -> str:
 cached_channel_vods = []
 
 def fetch_and_render_vod_modal(channel_url: str):
-    """Mengambil daftar VOD channel dan memformat setiap item dengan Checkbox di samping kiri Thumbnail."""
+    """Mengambil daftar VOD channel dan merender visual card interaktif lengkap dengan thumbnail, tag, dan checkbox."""
     global cached_channel_vods
     channel_name = channel_url.strip("/").split("/")[-1].split("?")[0] if channel_url else "rezaauditore"
     vods = get_channel_vod_list(channel_name)
@@ -340,35 +340,47 @@ def fetch_and_render_vod_modal(channel_url: str):
     if not vods:
         return (
             gr.update(visible=True),
+            gr.update(value="<div style='padding:20px; color:#ef4444;'>⚠️ Gagal memuat VOD dari channel.</div>"),
             gr.update(choices=[], value=[]),
             "⚠️ Tidak dapat memuat video channel."
         )
 
+    cards_html = "<div class='vod-grid-cards' style='display:flex; flex-direction:column; gap:10px; max-height:450px; overflow-y:auto; padding-right:6px;'>"
     choices_list = []
+
     for v in vods:
         sub_tag = "⭐ SUB-ONLY" if v["is_sub_only"] else "🔓 PUBLIK"
         tag_color = "#fca5a5" if v["is_sub_only"] else "#86efac"
         tag_bg = "#7f1d1d" if v["is_sub_only"] else "#14532d"
         thumb = v.get("thumbnail_url") or "https://kick.com/favicon.ico"
+        url = v["vod_url"]
+        title = v["title"]
+        dur = v["duration_str"]
+        tgl = v["created_at"]
 
-        # Label terpadu: Thumbnail di samping kiri checkbox, metadata di kanan
-        item_html = f"""
-        <div class="vod-card-content">
-            <img src="{thumb}" class="vod-thumb" alt="Thumb" loading="lazy" onerror="this.src='https://kick.com/favicon.ico';"/>
-            <div class="vod-meta">
-                <div class="vod-tags">
-                    <span style="background: {tag_bg}; color: {tag_color}; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10px;">{sub_tag}</span>
-                    <span style="color: #94a3b8; font-size: 11px; font-family: monospace;">⏱️ {v['duration_str']}</span>
-                    <span class="vod-date">📅 {v['created_at']}</span>
+        # Label singkat untuk checkbox selector asli
+        label_text = f"[{sub_tag}] {title[:40]}... ({dur} | {tgl})"
+        choices_list.append((label_text, url))
+
+        cards_html += f"""
+        <div style="display:flex; align-items:center; gap:12px; background:#0b1120; border:1px solid #1e293b; border-radius:8px; padding:8px 12px;">
+            <img src="{thumb}" style="width:110px; height:62px; object-fit:cover; border-radius:6px; border:1px solid #334155; flex-shrink:0; background:#0f172a;" loading="lazy" onerror="this.src='https://kick.com/favicon.ico';" />
+            <div style="display:flex; flex-direction:column; gap:4px; overflow:hidden;">
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <span style="background:{tag_bg}; color:{tag_color}; padding:2px 6px; border-radius:4px; font-weight:700; font-size:10px;">{sub_tag}</span>
+                    <span style="color:#94a3b8; font-size:11px; font-family:monospace;">⏱️ {dur}</span>
+                    <span style="color:#64748b; font-size:11px;">📅 {tgl}</span>
                 </div>
-                <div class="vod-title-text" title="{v['title']}">{v['title']}</div>
+                <div style="font-size:13px; font-weight:600; color:#f8fafc; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{title}">{title}</div>
             </div>
         </div>
         """
-        choices_list.append((item_html, v["vod_url"]))
+
+    cards_html += "</div>"
 
     return (
         gr.update(visible=True),
+        gr.update(value=cards_html),
         gr.update(choices=choices_list, value=[]),
         f"Ditemukan {len(vods)} video siap dipilih."
     )
@@ -674,8 +686,9 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
                 gr.Markdown("---")
                 gr.Markdown("### 📺 Jelajah & Pilih Video Channel Reza Auditore")
                 modal_status_msg = gr.Markdown("Memuat video...")
+                modal_vod_preview_html = gr.HTML(value="<div style='color:#64748b; font-size:12px;'>Memuat pratinjau...</div>")
                 modal_vod_selector = gr.CheckboxGroup(
-                    label="Pilih Video untuk Diunduh (Checkbox di samping thumbnail)",
+                    label="Pilih Video untuk Diunduh",
                     choices=[],
                     value=[],
                     elem_classes=["vod-checkbox-group"]
@@ -687,7 +700,7 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
             btn_explore_modal.click(
                 fn=fetch_and_render_vod_modal,
                 inputs=[url_field],
-                outputs=[modal_explore_vod, modal_vod_selector, modal_status_msg]
+                outputs=[modal_explore_vod, modal_vod_preview_html, modal_vod_selector, modal_status_msg]
             )
 
             btn_close_modal.click(
