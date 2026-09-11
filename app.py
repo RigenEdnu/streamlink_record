@@ -5,6 +5,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 from collections import deque
 import threading
+from urllib.parse import urlparse
 import gradio as gr
 
 # Setup logging ke console dan berkas app.log dengan rotasi (maks 5MB, 2 cadangan)
