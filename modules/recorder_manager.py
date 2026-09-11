@@ -532,16 +532,25 @@ class RecorderManager:
                 else:
                     logger.warning("Gagal menangkap m3u8 via Playwright/API, fallback ke URL channel langsung.")
 
+            # Setting quality selector: jika bukan 'best', sertakan fallback 'best'
+            target_quality = self.active_quality
+            if target_quality not in ("best", "worst"):
+                target_quality = f"{target_quality},best"
+
             cmd = [
                 sys.executable, "-m", "streamlink",
                 stream_target_url,
-                self.active_quality,
+                target_quality,
                 "-o", video_file,
                 "--retry-streams", "30",
                 "--retry-open", "3",
-                "--hls-live-restart",
                 "--stream-segment-threads", "2"
             ]
+
+            # Hanya pasang --hls-live-restart untuk non-youtube (Kick m3u8 DVR)
+            # Plugin YouTube streamlink kerap crash 403 / unplayable jika dipaksa HLS restart
+            if not is_youtube:
+                cmd.append("--hls-live-restart")
 
             logger.info(f"Menjalankan streamlink untuk memantau/merekam live...")
             self._set_status("Merekam Live...")

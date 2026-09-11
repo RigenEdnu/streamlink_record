@@ -426,10 +426,19 @@ def handle_submit_batch_queue(selected_vod_urls: list, quality: str, output_form
 
 def check_vod_resolutions(url_input: str, current_mode: str):
     """Mengecek varian resolusi yang tersedia dari master.m3u8 VOD Kick secara otomatis."""
-    if current_mode != "Rekam VOD" or not url_input.strip():
+    if not url_input.strip():
         return gr.update()
 
     url = url_input.strip()
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+    if hostname in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"):
+        # Resolusi standar YouTube
+        return gr.update(choices=["best", "1080p60", "1080p", "720p60", "720p", "480p", "360p", "worst"], value="best")
+
+    if current_mode != "Rekam VOD":
+        return gr.update()
+
     m3u8_url = url
     if ".m3u8" not in url:
         resolved, _ = resolve_kick_vod_m3u8(url)
