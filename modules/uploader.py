@@ -72,39 +72,39 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
 
     logger.info(f"Ditemukan {len(files_to_upload)} berkas siap diunggah ke Internet Archive.")
 
-    # 1. Parsing nama channel dari URL
-    # Format URL:
-    # - Live: https://kick.com/rezaauditore
-    # - VOD: https://kick.com/rezaauditore/videos/019fb354-9260-78ec-b30b-f4ee13bcec73
+    # 1. Parsing nama channel dan platform dari URL
+    parsed_u = urlparse(target_url)
+    hostname = (parsed_u.hostname or "").lower()
+    is_youtube = hostname in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+    platform = "youtube" if is_youtube else "kick"
+
     url_parts = target_url.strip("/").split("/")
+    channel_name = url_parts[-1] if len(url_parts) >= 1 else platform
 
-    # Nama channel selalu di posisi kedua (setelah domain)
-    # kick.com/[channel_name]/...
-    channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
-
-    # Cek apakah ini URL VOD dengan format /videos/ atau /video/
-    # Jika ya, ambil nama channel dari posisi sebelumnya
-    if len(url_parts) >= 3:
-        # Format: kick.com/channel/videos/id
-        # Ambil channel dari index 1 (setelah domain kick.com)
-        channel_name = url_parts[1]
-
-    if "?" in channel_name:
-        channel_name = channel_name.split("?")[0]
+    if is_youtube:
+        raw_target = parsed_u.path.strip("/").split("/")[-1].split("?")[0] or "channel"
+        channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", raw_target) or "channel"
+    else:
+        # Cek apakah ini URL VOD Kick dengan format /videos/ atau /video/
+        if len(url_parts) >= 3:
+            channel_name = url_parts[1]
+        if "?" in channel_name:
+            channel_name = channel_name.split("?")[0]
+        channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", channel_name) or "kick"
 
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     date_str = time.strftime("%d %B %Y")
 
     # 2. Skema penamaan identifier & metadata
-    # Semua menggunakan format yang sama untuk konsistensi
     if mode == "live":
-        ia_identifier = f"kick-stream-{channel_name}-{timestamp}".lower().replace("_", "-")
+        ia_identifier = f"{platform}-stream-{channel_name}-{timestamp}".lower().replace("_", "-")
     else:
-        ia_identifier = f"kick-vod-{channel_name}-{timestamp}".lower().replace("_", "-")
+        ia_identifier = f"{platform}-vod-{channel_name}-{timestamp}".lower().replace("_", "-")
 
-    title = f"Arsip Rekaman Kick Stream {channel_name} - {date_str}"
+    platform_title = "YouTube" if is_youtube else "Kick"
+    title = f"Arsip Rekaman {platform_title} Stream {channel_name} - {date_str}"
     description = f"Pengunggahan otomatis hasil rekaman dari {target_url}."
-    creator = f"Kick Recorder"
+    creator = f"{platform_title} Recorder"
 
     # Bersihkan identifier agar sesuai aturan archive.org (hanya alfanumerik, dash, dan dot)
     ia_identifier = "".join(c for c in ia_identifier if c.isalnum() or c in ("-", "."))

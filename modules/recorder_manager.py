@@ -15,9 +15,9 @@ from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, remux_ts_to_m
 logger = logging.getLogger("Archiver.Recorder")
 
 
-def validate_kick_url(url: str) -> tuple[bool, str]:
+def validate_stream_url(url: str) -> tuple[bool, str]:
     """
-    Memvalidasi URL Kick.com.
+    Memvalidasi URL stream (Kick.com, YouTube, atau direct .m3u8).
 
     :param url: URL yang akan divalidasi.
     :return: Tuple (is_valid, error_message). Jika valid, error_message kosong.
@@ -37,18 +37,26 @@ def validate_kick_url(url: str) -> tuple[bool, str]:
     if parsed.scheme not in ("http", "https"):
         return False, "URL harus menggunakan protokol http atau https."
 
-    # Cek domain - harus kick.com, subdomain kick.com, atau direct m3u8
-    hostname = parsed.hostname or ""
+    # Direct m3u8
     if ".m3u8" in url.lower():
         return True, ""
-    if not (hostname == "kick.com" or hostname.endswith(".kick.com")):
-        return False, "Hanya URL dari kick.com atau direct .m3u8 yang didukung."
 
-    # Cek path tidak kosong (harus ada channel atau video)
+    hostname = (parsed.hostname or "").lower()
+    is_kick = hostname == "kick.com" or hostname.endswith(".kick.com")
+    is_youtube = hostname in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+
+    if not (is_kick or is_youtube):
+        return False, "Hanya URL dari kick.com, youtube.com, atau direct .m3u8 yang didukung."
+
+    # Cek path tidak kosong
     if not parsed.path or parsed.path == "/":
-        return False, "URL harus menyertakan nama channel atau video."
+        return False, "URL harus menyertakan nama channel, video, atau live ID."
 
     return True, ""
+
+
+# Backward compatibility alias
+validate_kick_url = validate_stream_url
 
 
 class RecorderManager:
@@ -496,16 +504,27 @@ class RecorderManager:
 
         while not self.stop_event.is_set():
             timestamp = time.strftime("%Y%m%d_%H%M%S")
-            channel_name = self.active_url.strip("/").split("/")[-1].split("?")[0]
-            video_file = os.path.join(self.save_folder, f"kick_{channel_name}_live_{timestamp}.ts")
+            parsed_u = urlparse(self.active_url)
+            hostname = (parsed_u.hostname or "").lower()
+            is_youtube = hostname in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+
+            if is_youtube:
+                # Parsing identifier channel / user / id dari YouTube URL
+                raw_target = parsed_u.path.strip("/").split("/")[-1].split("?")[0] or "youtube"
+                channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", raw_target) or "youtube"
+                video_file = os.path.join(self.save_folder, f"youtube_{channel_name}_live_{timestamp}.ts")
+            else:
+                channel_name = self.active_url.strip("/").split("/")[-1].split("?")[0]
+                channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", channel_name) or "kick"
+                video_file = os.path.join(self.save_folder, f"kick_{channel_name}_live_{timestamp}.ts")
 
             # Update statistik saat mulai
             self._update_stats_start(video_file)
 
-            # Resolve direct m3u8 via Playwright/API jika input URL bukan m3u8 langsung
+            # Resolve direct m3u8 via Playwright/API HANYA jika Kick dan bukan direct m3u8
             stream_target_url = self.active_url
-            if ".m3u8" not in stream_target_url.lower():
-                logger.info(f"Mencoba resolve direct stream .m3u8 untuk Live: {self.active_url}")
+            if not is_youtube and ".m3u8" not in stream_target_url.lower():
+                logger.info(f"Mencoba resolve direct stream .m3u8 untuk Kick Live: {self.active_url}")
                 resolved_m3u8, _ = resolve_kick_vod_m3u8(self.active_url)
                 if resolved_m3u8:
                     stream_target_url = resolved_m3u8

@@ -604,11 +604,11 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
                         )
                         btn_explore_modal = gr.Button("📺 Ambil Daftar VOD Reza", variant="secondary", scale=1)
 
-                    # Input URL (Default Reza Auditore, bisa override jika perlu)
+                    # Input URL (Kick atau YouTube Live)
                     url_field = gr.Textbox(
-                        label="Target Stream / VOD Kick",
+                        label="Target Stream / VOD (Kick / YouTube / .m3u8)",
                         value=DEFAULT_LIVE_CHANNEL,
-                        placeholder="https://kick.com/rezaauditore",
+                        placeholder="https://kick.com/rezaauditore atau https://youtube.com/@channel/live",
                         visible=True
                     )
 
