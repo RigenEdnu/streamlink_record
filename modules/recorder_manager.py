@@ -547,9 +547,14 @@ class RecorderManager:
                 "--stream-segment-threads", "2"
             ]
 
-            # Hanya pasang --hls-live-restart untuk non-youtube (Kick m3u8 DVR)
-            # Plugin YouTube streamlink kerap crash 403 / unplayable jika dipaksa HLS restart
-            if not is_youtube:
+            # Khusus YouTube: tambahkan default stream options agar tidak hang di consent / header
+            if is_youtube:
+                cmd.extend([
+                    "--http-header", "User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "--http-header", "Accept-Language=en-US,en;q=0.9"
+                ])
+            else:
+                # Kick m3u8 DVR
                 cmd.append("--hls-live-restart")
 
             logger.info(f"Menjalankan streamlink untuk memantau/merekam live...")
