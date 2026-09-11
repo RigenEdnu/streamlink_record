@@ -227,6 +227,27 @@ def refresh_dashboard() -> str:
     </div>
     """
 
+def handle_start_youtube(url_input: str, quality: str, output_format: str) -> str:
+    """Memicu perekaman YouTube Live secara langsung tanpa sniffer m3u8 Playwright Kick."""
+    target_url = url_input.strip()
+    if not target_url:
+        logger.error("Mulai rekaman YouTube gagal: URL wajib diisi.")
+        return "Gagal: Masukkan URL YouTube Live (contoh: https://youtube.com/@channel/live)!"
+
+    # Validasi bahwa URL adalah domain YouTube
+    parsed = urlparse(target_url)
+    hostname = (parsed.hostname or "").lower()
+    if not (hostname in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be") or ".m3u8" in target_url.lower()):
+        return "Gagal: URL bukan YouTube atau direct .m3u8 valid!"
+
+    success = recorder.start("live", target_url, quality, output_format)
+    if success:
+        logger.info(f"Perekaman YouTube Live dimulai via tombol dedicated: url={target_url}, kualitas={quality}, format={output_format}")
+        return "Perekaman YouTube Live berhasil dimulai (Direct Streamlink)..."
+    else:
+        logger.warning("Gagal memulai perekaman YouTube. Mungkin ada proses lain yang berjalan.")
+        return "Gagal memulai perekaman. Cek log untuk info lebih lanjut."
+
 def handle_start(mode_ui: str, url_input: str, quality: str, output_format: str) -> str:
     """Membuka alur perekaman dari trigger UI."""
     mode = "live" if mode_ui == "Rekam Live" else "vod"
@@ -632,9 +653,10 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
 
                     # Tombol Kontrol & Cleanup Storage
                     with gr.Row():
-                        btn_start = gr.Button("Mulai Merekam", variant="primary", scale=2)
-                        btn_stop = gr.Button("Hentikan Rekaman", variant="stop", scale=1)
-                        btn_clean_storage = gr.Button("🧹 Bersihkan Storage", variant="secondary", scale=1)
+                        btn_start = gr.Button("🔴 Rekam Kick", variant="primary", scale=2)
+                        btn_start_yt = gr.Button("▶️ Rekam YouTube Live", variant="secondary", scale=2)
+                        btn_stop = gr.Button("⏹️ Hentikan", variant="stop", scale=1)
+                        btn_clean_storage = gr.Button("🧹 Bersihkan", variant="secondary", scale=1)
 
                     control_msg = gr.Label(value="Sistem siap.", label="Respons Sistem")
 
@@ -666,6 +688,12 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
             btn_start.click(
                 fn=handle_start,
                 inputs=[mode_choice, url_field, video_quality, video_format],
+                outputs=[control_msg]
+            )
+
+            btn_start_yt.click(
+                fn=handle_start_youtube,
+                inputs=[url_field, video_quality, video_format],
                 outputs=[control_msg]
             )
 
