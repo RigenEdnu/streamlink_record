@@ -1,7 +1,9 @@
 import os
+import re
 import time
 import json
 import logging
+from urllib.parse import urlparse
 
 logger = logging.getLogger("Archiver.Uploader")
 
