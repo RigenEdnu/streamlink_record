@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import logging
+import re
 from logging.handlers import RotatingFileHandler
 from collections import deque
 import threading
@@ -443,6 +444,15 @@ def check_vod_resolutions(url_input: str, current_mode: str):
         if current_mode != "Rekam VOD":
             return gr.update()
 
+        # Guard: hanya resolve jika URL VOD Kick lengkap (bukan parsial saat mengetik)
+        is_valid_vod_url = bool(
+            ".m3u8" in url.lower()
+            or re.search(r"kick\.com/[^/]+/videos?/[^/?#]+", url, re.IGNORECASE)
+            or re.search(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", url)
+        )
+        if not is_valid_vod_url:
+            return gr.update()
+
         m3u8_url = url
         if ".m3u8" not in url:
             resolved, _ = resolve_kick_vod_m3u8(url)
@@ -694,12 +704,18 @@ with gr.Blocks(title="Reza Auditore Stream Archiver") as demo:
                 outputs=[url_field, video_quality]
             )
 
-            # Auto-detect resolusi & 60fps saat URL VOD diinput / di-paste
-            url_field.change(
+            # Auto-detect resolusi & 60fps saat URL VOD di-submit atau blur (bukan per karakter)
+            url_field.submit(
                 fn=check_vod_resolutions,
                 inputs=[url_field, mode_choice],
                 outputs=[video_quality]
             )
+            if hasattr(url_field, "blur"):
+                url_field.blur(
+                    fn=check_vod_resolutions,
+                    inputs=[url_field, mode_choice],
+                    outputs=[video_quality]
+                )
 
             btn_start.click(
                 fn=handle_start,

@@ -6,6 +6,7 @@ import subprocess
 import urllib.request
 import urllib.error
 from typing import List, Tuple, Optional
+from urllib.parse import urlparse
 
 logger = logging.getLogger("Archiver.Utils")
 
@@ -386,3 +387,82 @@ def safe_create_directory(dir_path: str) -> bool:
     except OSError as e:
         logger.error(f"Gagal membuat direktori: {dir_path} - {e}")
         return False
+
+
+def extract_kick_channel_name(url: str, default: str = "kick") -> str:
+    """
+    Ekstrak nama channel Kick dari URL dengan parsing yang benar.
+
+    :param url: URL Kick (channel live, VOD, atau m3u8)
+    :param default: Default channel name jika gagal parse
+    :return: Nama channel yang sudah dibersihkan atau default
+    """
+    if not url:
+        return default
+
+    # Jika URL adalah direct m3u8, tidak bisa ekstrak channel name
+    if ".m3u8" in url.lower():
+        return default
+
+    try:
+        parsed = urlparse(url)
+        path = parsed.path.strip("/")
+        if not path:
+            return default
+
+        parts = [p for p in path.split("/") if p]
+        if not parts:
+            return default
+
+        # Jika path diawali "video" atau "videos", bukan channel name
+        if parts[0].lower() in ("video", "videos"):
+            return default
+
+        # Ambil segment pertama sebagai channel name
+        channel = parts[0]
+        # Bersihkan karakter non-alfanumeric kecuali underscore dan dash
+        channel = re.sub(r"[^a-zA-Z0-9_\-]", "", channel)
+        return channel or default
+
+    except Exception:
+        return default
+
+
+def resolve_kick_live_m3u8(url: str) -> Optional[str]:
+    """
+    Resolve direct m3u8 URL untuk Kick Live Stream via API v2 channels endpoint.
+    Tidak memanggil Playwright sniffer - hanya API call yang cepat.
+
+    :param url: URL channel Kick live (misal: https://kick.com/rezaauditore)
+    :return: Direct m3u8 playback_url jika live, None jika offline/error
+    """
+    if not url:
+        return None
+
+    channel_name = extract_kick_channel_name(url, default="")
+    if not channel_name:
+        logger.debug(f"[Live Resolver] Tidak bisa ekstrak channel name dari: {url}")
+        return None
+
+    api_url = f"https://kick.com/api/v2/channels/{channel_name}"
+    try:
+        req = urllib.request.Request(api_url, headers=HTTP_HEADERS)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode())
+
+        livestream = data.get("livestream")
+        if not livestream:
+            logger.debug(f"[Live Resolver] Channel {channel_name} sedang offline (livestream=null)")
+            return None
+
+        playback_url = data.get("playback_url") or livestream.get("playback_url")
+        if playback_url:
+            logger.info(f"[Live Resolver] Berhasil dapat playback_url untuk {channel_name}: {playback_url}")
+            return playback_url
+
+        logger.debug(f"[Live Resolver] Channel {channel_name} live tapi tidak ada playback_url")
+        return None
+
+    except Exception as e:
+        logger.debug(f"[Live Resolver] Gagal request API untuk {channel_name}: {e}")
+        return None

@@ -3,7 +3,9 @@ import re
 import time
 import json
 import logging
+import threading
 from urllib.parse import urlparse
+from modules.utils import extract_kick_channel_name
 
 logger = logging.getLogger("Archiver.Uploader")
 
@@ -11,23 +13,37 @@ logger = logging.getLogger("Archiver.Uploader")
 IA_ACCESS_KEY = os.environ.get("IA_ACCESS_KEY")
 IA_SECRET_KEY = os.environ.get("IA_SECRET_KEY")
 
-HISTORY_FILE = "archive_history.json"
+_history_lock = threading.Lock()
 
 
-def get_archive_history() -> list:
-    """Membaca daftar riwayat arsip yang telah berhasil diunggah."""
-    if os.path.exists(HISTORY_FILE):
+def get_history_file_path() -> str:
+    """Mengembalikan path file history yang persist di /data (HF Spaces) atau working directory."""
+    if os.path.exists("/data") and os.path.isdir("/data"):
+        return "/data/archive_history.json"
+    return os.path.abspath("archive_history.json")
+
+
+def _read_history_unlocked(path: str) -> list:
+    """Baca history tanpa lock (internal helper)."""
+    if os.path.exists(path):
         try:
-            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             return []
     return []
 
 
+def get_archive_history() -> list:
+    """Membaca daftar riwayat arsip yang telah berhasil diunggah (thread-safe)."""
+    path = get_history_file_path()
+    with _history_lock:
+        return _read_history_unlocked(path)
+
+
 def add_to_archive_history(title: str, identifier: str, mode: str, file_size_mb: float, url: str):
-    """Menyimpan rekaman yang sukses diunggah ke riwayat."""
-    history = get_archive_history()
+    """Menyimpan rekaman yang sukses diunggah ke riwayat (thread-safe, atomic write)."""
+    path = get_history_file_path()
     entry = {
         "title": title,
         "identifier": identifier,
@@ -37,20 +53,34 @@ def add_to_archive_history(title: str, identifier: str, mode: str, file_size_mb:
         "target_url": url,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
     }
-    # Sisipkan yang terbaru di paling atas, batasi 50 riwayat terakhir
-    history.insert(0, entry)
-    history = history[:50]
-    try:
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(history, f, indent=2)
-    except Exception as e:
-        logger.error(f"Gagal menyimpan riwayat arsip: {e}")
+
+    with _history_lock:
+        history = _read_history_unlocked(path)
+        history.insert(0, entry)
+        history = history[:50]
+
+        parent_dir = os.path.dirname(path)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+
+        tmp_path = path + ".tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(history, f, indent=2)
+            os.replace(tmp_path, path)
+        except Exception as e:
+            logger.error(f"Gagal menyimpan riwayat arsip: {e}")
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
 
 
 def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
     """
     Mengunggah berkas ke Internet Archive dan menghapus berkas lokal setelah sukses.
-    
+
     :param files_to_upload: Daftar path berkas lokal yang akan diunggah.
     :param mode: 'live' atau 'vod' untuk menentukan skema penamaan & metadata.
     :param target_url: URL Kick Channel atau URL VOD Kick.
@@ -80,19 +110,11 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
     is_youtube = hostname in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
     platform = "youtube" if is_youtube else "kick"
 
-    url_parts = target_url.strip("/").split("/")
-    channel_name = url_parts[-1] if len(url_parts) >= 1 else platform
-
     if is_youtube:
         raw_target = parsed_u.path.strip("/").split("/")[-1].split("?")[0] or "channel"
         channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", raw_target) or "channel"
     else:
-        # Cek apakah ini URL VOD Kick dengan format /videos/ atau /video/
-        if len(url_parts) >= 3:
-            channel_name = url_parts[1]
-        if "?" in channel_name:
-            channel_name = channel_name.split("?")[0]
-        channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", channel_name) or "kick"
+        channel_name = extract_kick_channel_name(target_url, default="kick")
 
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     date_str = time.strftime("%d %B %Y")
@@ -123,7 +145,7 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
         logger.info(f"Menghubungkan ke Internet Archive...")
         logger.info(f"Identifier: {ia_identifier}")
         logger.info(f"Halaman arsip: https://archive.org/details/{ia_identifier}")
-        
+
         # Eksekusi unggah massal dengan retry dan sleep bawaan SDK
         r = upload(
             ia_identifier,
@@ -149,7 +171,7 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
         else:
             # Jika r bertipe response yang aneh tapi sukses, coba logs
             logger.info(f"Hasil respons upload: {r}")
-            # internetarchive upload biasanya melempar exception jika gagal, 
+            # internetarchive upload biasanya melempar exception jika gagal,
             # jika sampai sini kemungkinannya sukses jika tidak ada exception.
             # Namun kita cek jika r berisi respons valid
             success = True

@@ -10,7 +10,7 @@ import signal
 from urllib.parse import urlparse
 from modules.state_manager import save_state, clear_state, save_queue, load_queue
 from modules.uploader import upload_to_ia
-from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, remux_ts_to_mp4
+from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, resolve_kick_live_m3u8, remux_ts_to_mp4, extract_kick_channel_name
 
 logger = logging.getLogger("Archiver.Recorder")
 
@@ -398,11 +398,7 @@ class RecorderManager:
             if resolved:
                 stream_target_url = resolved
 
-        url_parts = target_url.strip("/").split("/")
-        channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
-        if len(url_parts) >= 3:
-            channel_name = url_parts[1]
-
+        channel_name = extract_kick_channel_name(target_url, default="unknown")
         vod_file = os.path.join(self.save_folder, f"kick_{channel_name}_vod_{timestamp}.ts")
         self._update_stats_start(vod_file)
         self._set_status(f"Mengunduh: {item['title'][:25]}...")
@@ -514,23 +510,22 @@ class RecorderManager:
                 channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", raw_target) or "youtube"
                 video_file = os.path.join(self.save_folder, f"youtube_{channel_name}_live_{timestamp}.ts")
             else:
-                channel_name = self.active_url.strip("/").split("/")[-1].split("?")[0]
-                channel_name = re.sub(r"[^a-zA-Z0-9_\-]", "", channel_name) or "kick"
+                channel_name = extract_kick_channel_name(self.active_url or "", default="kick")
                 video_file = os.path.join(self.save_folder, f"kick_{channel_name}_live_{timestamp}.ts")
 
             # Update statistik saat mulai
             self._update_stats_start(video_file)
 
-            # Resolve direct m3u8 via Playwright/API HANYA jika Kick dan bukan direct m3u8
+            # Resolve direct m3u8 via API HANYA jika Kick dan bukan direct m3u8
             stream_target_url = self.active_url
-            if not is_youtube and ".m3u8" not in stream_target_url.lower():
+            if stream_target_url and not is_youtube and ".m3u8" not in stream_target_url.lower():
                 logger.info(f"Mencoba resolve direct stream .m3u8 untuk Kick Live: {self.active_url}")
-                resolved_m3u8, _ = resolve_kick_vod_m3u8(self.active_url)
+                resolved_m3u8 = resolve_kick_live_m3u8(self.active_url)
                 if resolved_m3u8:
                     stream_target_url = resolved_m3u8
                     logger.info(f"Direct live stream URL berhasil didapat: {stream_target_url}")
                 else:
-                    logger.warning("Gagal menangkap m3u8 via Playwright/API, fallback ke URL channel langsung.")
+                    logger.warning("Channel offline atau gagal resolve m3u8, fallback ke URL channel langsung.")
 
             # Setting quality selector: jika bukan 'best', sertakan fallback 'best'
             target_quality = self.active_quality
@@ -637,13 +632,7 @@ class RecorderManager:
                 logger.warning("Gagal resolve direct m3u8 via API, mencoba fallback ke streamlink langsung.")
 
         # Parsing nama channel dari URL VOD
-        url_parts = self.active_url.strip("/").split("/")
-        channel_name = url_parts[-1] if len(url_parts) >= 1 else "unknown"
-        if len(url_parts) >= 3:
-            channel_name = url_parts[1]
-        if "?" in channel_name:
-            channel_name = channel_name.split("?")[0]
-
+        channel_name = extract_kick_channel_name(self.active_url or "", default="unknown")
         vod_file = os.path.join(self.save_folder, f"kick_{channel_name}_vod_{timestamp}.ts")
 
         # Update statistik saat mulai
