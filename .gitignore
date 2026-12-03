@@ -45,3 +45,8 @@ env/
 
 # Project bridge metadata
 .origin_path
+
+# Agent & analysis artifacts
+.agents/
+graphify-out/
+
