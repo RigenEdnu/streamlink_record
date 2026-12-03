@@ -10,7 +10,8 @@ import signal
 from urllib.parse import urlparse
 from modules.state_manager import save_state, clear_state, save_queue, load_queue
 from modules.uploader import upload_to_ia
-from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, resolve_kick_live_m3u8, remux_ts_to_mp4, extract_kick_channel_name
+from modules.utils import safe_remove_file, resolve_kick_vod_m3u8, resolve_kick_live_m3u8, remux_ts_to_mp4, extract_kick_channel_name, encrypt_file_with_age, is_encryption_required
+from typing import Optional
 
 logger = logging.getLogger("Archiver.Recorder")
 
@@ -200,6 +201,35 @@ class RecorderManager:
             self._total_bytes_uploaded += file_size
             self._start_time = None
             self._current_file = None
+
+    def _prepare_file_for_upload(self, file_path: str, update_status: bool = True) -> Optional[str]:
+        """
+        Persiapkan file untuk upload: enkripsi jika diperlukan.
+
+        :param file_path: Path file yang akan diupload.
+        :param update_status: Apakah update status UI ke 'Mengenkripsi Video...'.
+        :return: Path file terenkripsi (.age) atau file asli jika tidak dienkripsi, None jika gagal.
+        """
+        public_key = os.getenv("AGE_PUBLIC_KEY", "").strip()
+        require_enc = is_encryption_required()
+
+        if not public_key:
+            if require_enc:
+                logger.error("Enkripsi wajib aktif (REQUIRE_ENCRYPTION=true), tetapi AGE_PUBLIC_KEY kosong. Upload dibatalkan.")
+                return None
+            if not require_enc:
+                return file_path
+
+        if public_key:
+            if update_status:
+                self._set_status("Mengenkripsi Video...")
+            encrypted_path = encrypt_file_with_age(file_path, public_key)
+            if not encrypted_path or not os.path.exists(encrypted_path):
+                logger.error("Enkripsi video gagal. Upload dibatalkan demi keamanan.")
+                return None
+            return encrypted_path
+
+        return file_path
 
     def start(self, mode: str, url: str, quality: str, output_format: str = "mp4") -> bool:
         """
@@ -441,6 +471,10 @@ class RecorderManager:
                 if mp4_out and os.path.exists(mp4_out):
                     final_file = mp4_out
 
+            final_file = self._prepare_file_for_upload(final_file, update_status=False)
+            if not final_file:
+                return False
+
             file_size = os.path.getsize(final_file)
             self._update_stats_success(file_size)
 
@@ -589,6 +623,13 @@ class RecorderManager:
                     if mp4_out and os.path.exists(mp4_out):
                         final_upload_file = mp4_out
 
+                final_upload_file = self._prepare_file_for_upload(final_upload_file, update_status=True)
+                if not final_upload_file:
+                    self._set_status("Error")
+                    if self.stop_event.is_set():
+                        break
+                    continue
+
                 file_size = os.path.getsize(final_upload_file)
                 logger.info(f"Rekaman selesai (Streamer Offline / Putus). Memulai unggah ke Internet Archive...")
                 self._set_status("Mengunggah Live...")
@@ -696,6 +737,12 @@ class RecorderManager:
                 mp4_out = remux_ts_to_mp4(vod_file)
                 if mp4_out and os.path.exists(mp4_out):
                     final_upload_file = mp4_out
+
+            final_upload_file = self._prepare_file_for_upload(final_upload_file, update_status=True)
+            if not final_upload_file:
+                self._set_status("Error")
+                save_state(self.active_mode, self.active_url, self.active_quality, "error", self.active_format)
+                return
 
             file_size = os.path.getsize(final_upload_file)
             logger.info("Pengunduhan VOD selesai. Memulai unggah ke Internet Archive...")

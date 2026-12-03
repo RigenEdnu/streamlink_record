@@ -54,6 +54,80 @@ def remux_ts_to_mp4(ts_path: str) -> Optional[str]:
         return None
 
 
+def is_encryption_required() -> bool:
+    """
+    Cek apakah enkripsi wajib berdasarkan environment variable REQUIRE_ENCRYPTION.
+
+    :return: True jika enkripsi wajib (nilai '1', 'true', 'yes', 'on'), False selainnya.
+    """
+    val = os.getenv("REQUIRE_ENCRYPTION", "true").strip().lower()
+    return val in ("1", "true", "yes", "on")
+
+
+def validate_age_public_key(public_key: str) -> bool:
+    """
+    Validasi format public key age (bech32).
+
+    :param public_key: Public key string (harus diawali 'age1' diikuti 50+ karakter bech32 lowercase).
+    :return: True jika valid, False jika tidak.
+    """
+    if not public_key or not isinstance(public_key, str):
+        return False
+    key = public_key.strip()
+    return bool(re.match(r"^age1[0-9a-z]{50,}$", key))
+
+
+def encrypt_file_with_age(input_path: str, public_key: str) -> Optional[str]:
+    """
+    Enkripsi file menggunakan age public key. File asli dihapus jika berhasil.
+
+    :param input_path: Path file yang akan dienkripsi.
+    :param public_key: Public key age (format 'age1...').
+    :return: Path file terenkripsi (.age) jika berhasil, None jika gagal.
+    """
+    if not input_path or not os.path.exists(input_path) or os.path.getsize(input_path) == 0:
+        logger.error(f"Berkas input tidak valid untuk enkripsi: {input_path}")
+        return None
+
+    key = (public_key or "").strip()
+    if not validate_age_public_key(key):
+        logger.error("AGE_PUBLIC_KEY tidak valid atau kosong. Enkripsi dibatalkan.")
+        return None
+
+    age_path = input_path + ".age"
+    logger.info(f"[Encrypt] Mengenkripsi {input_path} -> {age_path}")
+
+    try:
+        res = subprocess.run(
+            ["age", "-r", key, "-o", age_path, input_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=3600,
+        )
+        if res.returncode == 0 and os.path.exists(age_path) and os.path.getsize(age_path) > 0:
+            size_mb = os.path.getsize(age_path) / (1024 * 1024)
+            logger.info(f"[Encrypt] Sukses mengenkripsi: {age_path} ({size_mb:.1f} MB)")
+            safe_remove_file(input_path)
+            return age_path
+        else:
+            logger.error(f"[Encrypt] age gagal (code={res.returncode}): {res.stderr}")
+            safe_remove_file(age_path)
+            return None
+    except subprocess.TimeoutExpired:
+        logger.error(f"[Encrypt] Timeout enkripsi setelah 3600 detik: {input_path}")
+        safe_remove_file(age_path)
+        return None
+    except OSError as e:
+        logger.error(f"[Encrypt] Kesalahan OS saat menjalankan age: {e}")
+        safe_remove_file(age_path)
+        return None
+    except Exception as e:
+        logger.error(f"[Encrypt] Terjadi kesalahan tidak terduga: {e}")
+        safe_remove_file(age_path)
+        return None
+
+
 def sniff_m3u8_with_playwright(url: str, timeout_sec: int = 15) -> Tuple[Optional[str], Optional[str]]:
     """
     Menggunakan Playwright Headless Browser untuk mencegat (sniff) URL master .m3u8 langsung dari network traffic Kick.

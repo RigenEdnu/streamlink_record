@@ -133,9 +133,13 @@ def upload_to_ia(files_to_upload: list, mode: str, target_url: str) -> bool:
     # Bersihkan identifier agar sesuai aturan archive.org (hanya alfanumerik, dash, dan dot)
     ia_identifier = "".join(c for c in ia_identifier if c.isalnum() or c in ("-", "."))
 
+    # E4: Tentukan mediatype berdasarkan apakah ada file .age (terenkripsi)
+    is_encrypted = any(f.lower().endswith(".age") for f in files_to_upload)
+    mediatype = "data" if is_encrypted else "movies"
+
     ia_metadata = {
         'title': title,
-        'mediatype': 'movies',
+        'mediatype': mediatype,
         'description': description,
         'creator': creator,
         'date': time.strftime("%Y-%m-%d")

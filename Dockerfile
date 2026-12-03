@@ -1,7 +1,7 @@
 FROM python:3.10-slim
 
 # Instal FFmpeg dan dependensi sistem yang dibutuhkan oleh Chromium/Playwright
-RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y ffmpeg age && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
 

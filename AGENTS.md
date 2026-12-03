@@ -46,3 +46,5 @@ docker run -p 7860:7860 \
 - `DEFAULT_LIVE_CHANNEL`: Initial Kick stream URL populated in the UI (default: `https://kick.com/rezaauditore`).
 - `CHECK_INTERVAL`: Stream polling interval in seconds (default: `60`).
 - `SAVE_FOLDER`: Local output folder for active recordings (default: `hasil_rekaman`).
+- `AGE_PUBLIC_KEY`: Public key `age1...` untuk mengenkripsi hasil video sebelum diunggah ke Internet Archive (opsional jika `REQUIRE_ENCRYPTION=false`).
+- `REQUIRE_ENCRYPTION`: Wajibkan enkripsi sebelum upload (default: `true`; jika `true` dan `AGE_PUBLIC_KEY` kosong/tidak valid, upload dibatalkan).
