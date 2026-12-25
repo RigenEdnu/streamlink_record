@@ -17,10 +17,9 @@ _history_lock = threading.Lock()
 
 
 def get_history_file_path() -> str:
-    """Mengembalikan path file history yang persist di /data (HF Spaces) atau working directory."""
-    if os.path.exists("/data") and os.path.isdir("/data"):
-        return "/data/archive_history.json"
-    return os.path.abspath("archive_history.json")
+    """Mengembalikan path file history berdasarkan env DATA_DIR (default ./data)."""
+    data_dir = os.path.abspath(os.getenv("DATA_DIR", "data"))
+    return os.path.join(data_dir, "archive_history.json")
 
 
 def _read_history_unlocked(path: str) -> list:

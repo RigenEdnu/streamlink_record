@@ -291,3 +291,34 @@ def check_and_update_all() -> str:
 if __name__ == "__main__":
     # Untuk testing standalone
     print(check_all_packages())
+
+
+def get_packages_status(requirements_path: Optional[str] = None) -> List[Dict]:
+    """Mengembalikan status versi package dalam bentuk list[dict] untuk API JSON."""
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if requirements_path is None:
+        web_req = os.path.join(root_dir, "requirements-web.txt")
+        requirements_path = web_req if os.path.exists(web_req) else os.path.join(root_dir, "requirements.txt")
+
+    packages: List[str] = []
+    if os.path.exists(requirements_path):
+        with open(requirements_path, "r", encoding="utf-8") as f:
+            for line in f:
+                raw = line.strip()
+                if raw and not raw.startswith("#"):
+                    name = raw.split("==")[0].split(">=")[0].split("<=")[0].split("~=")[0].split("[")[0].strip()
+                    if name and name not in packages:
+                        packages.append(name)
+
+    items: List[Dict] = []
+    for pkg in packages:
+        installed = get_installed_version(pkg)
+        latest = get_latest_version_pypi(pkg)
+        update_available = bool(installed and latest and installed != latest)
+        items.append({
+            "name": pkg,
+            "installed": installed,
+            "latest": latest,
+            "update_available": update_available,
+        })
+    return items
