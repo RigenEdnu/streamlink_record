@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Live StreamlinkV2 — Kick Archiver</title>
+  <link rel="stylesheet" href="/static/kairo-tokens.css">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sd">
+      <div class="lg"><b>LS</b>Archiver V2</div>
+      <nav class="nv" aria-label="Navigasi utama">
+        <button class="nav-btn" data-v="rec" aria-current="page"><i>[R]</i><span>Rekaman</span></button>
+        <button class="nav-btn" data-v="arc"><i>[A]</i><span>Riwayat Arsip</span></button>
+        <button class="nav-btn" data-v="lib"><i>[L]</i><span>Library</span></button>
+      </nav>
+      <div class="sd-box">
+        <b>Penyimpanan Lokal</b>
+        <span id="disk-side-note">Sisa disk VPS dimonitor otomatis.</span>
+        <button class="nb-btn nb-btn--dark" id="btn-clean">Bersihkan Storage</button>
+      </div>
+    </aside>
+    <main class="mn">
+      <header class="tb">
+        <div>
+          <h1 id="page-title">Kick Stream Archiver</h1>
+          <p id="page-sub">Mode worker lokal VPS (1 job serial).</p>
+        </div>
+        <div class="ac">
+          <div class="nb-seg" id="mode-seg" style="--n:2;--i:0" role="group" aria-label="Mode">
+            <button data-m="live" aria-pressed="true">Live</button>
+            <button data-m="vod" aria-pressed="false">VOD</button>
+          </div>
+          <button class="ib" id="btn-theme" aria-label="Ganti tema" title="Ganti tema">◐</button>
+          <span class="nb-live-dot" id="status-badge">STANDBY</span>
+        </div>
+      </header>
+
+      <section class="vw" id="v-rec">
+        <article class="nb-card nb-card--yellow k"><span class="l">Durasi</span><b class="v" id="k-dur">00:00:00</b><span class="nb-pill" id="kpi-dur-pill">STANDBY</span></article>
+        <article class="nb-card nb-card--pink k"><span class="l">Ukuran Lokal</span><b class="v" id="k-size">0.0 MB</b><span class="nb-pill" id="k-fmt-pill">MP4</span></article>
+        <article class="nb-card nb-card--mint k"><span class="l">Bitrate</span><b class="v" id="k-br">0</b><span class="nb-pill">kbps</span></article>
+        <article class="nb-card k"><span class="l">Terunggah</span><b class="v" id="k-up">0 MB</b><span class="nb-pill nb-pill--mint" id="k-q-pill">Q: 0</span></article>
+
+        <article class="nb-card c8">
+          <div class="hd">
+            <h2>Kontrol Rekaman</h2>
+            <div class="nb-seg" id="fmt-seg" style="--n:2;--i:0" role="group" aria-label="Format">
+              <button data-f="mp4" aria-pressed="true">MP4</button>
+              <button data-f="ts" aria-pressed="false">TS</button>
+            </div>
+          </div>
+          <div class="ctrl-grid">
+            <div class="ctrl-row">
+              <div><label class="field-label" for="stream-url">Target Stream / VOD URL</label><input class="nb-input" id="stream-url" style="width:100%" value="https://kick.com/rezaauditore"></div>
+              <div><label class="field-label" for="quality">Kualitas</label><select class="nb-input" id="quality" style="width:100%"><option value="480p" selected>480p (Disarankan)</option><option value="360p">360p</option><option value="720p">720p</option><option value="best">best</option><option value="worst">worst</option></select></div>
+            </div>
+            <div class="ctrl-actions">
+              <button class="nb-btn nb-btn--primary" id="btn-start">Mulai Rekam</button>
+              <button class="nb-btn nb-btn--danger" id="btn-stop">Hentikan</button>
+            </div>
+            <div id="msg" role="status">Sistem siap.</div>
+          </div>
+        </article>
+
+        <article class="nb-card nb-card--pink c4">
+          <div class="hd"><h2>Disk Usage</h2></div>
+          <div class="gl">
+            <svg viewBox="0 0 160 160" aria-hidden="true"><circle class="t" cx="80" cy="80" r="70"></circle><circle class="f" id="disk-arc" cx="80" cy="80" r="70"></circle></svg>
+            <div><b id="disk-pct">0%</b>terpakai</div>
+          </div>
+          <p style="text-align:center;font-weight:700" id="disk-text">Sisa - GB / - GB</p>
+        </article>
+
+        <article class="nb-card c12">
+          <div class="hd"><h2>Live Logs</h2><span class="nb-live-dot" id="logs-status-badge">STANDBY</span></div>
+          <div class="log-box" id="log-box">Memuat log...</div>
+        </article>
+      </section>
+
+      <section class="vw" id="v-arc" hidden>
+        <article class="nb-card c12">
+          <div class="hd"><h2>Riwayat Arsip Internet Archive</h2><button class="nb-btn" id="btn-ref-arc">Refresh</button></div>
+          <div class="tw"><table><thead><tr><th>Judul</th><th>Identifier</th><th>Mode</th><th>Ukuran</th><th>Waktu</th></tr></thead><tbody id="arc-body"></tbody></table></div>
+        </article>
+      </section>
+
+      <section class="vw" id="v-lib" hidden>
+        <article class="nb-card c12">
+          <div class="hd"><h2>Library Checker</h2><button class="nb-btn nb-btn--primary" id="btn-upd-lib">Update All</button></div>
+          <div class="tw"><table><thead><tr><th>Package</th><th>Terinstall</th><th>Terbaru</th><th>Status</th></tr></thead><tbody id="lib-body"></tbody></table></div>
+          <pre id="lib-out" style="margin-top:12px;font:12px var(--nb-font-mono);white-space:pre-wrap;"></pre>
+        </article>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
