@@ -236,6 +236,8 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
         except Exception as e:
             logger.debug(f"Direct v1/video/{uuid_str} lookup: {e}")
 
+    matched_title = None
+
     # 2. Parsing channel name dan video id/slug dari URL Kick via API list channel
     match = re.search(r"kick\.com/([^/]+)/videos?/([^/?#]+)", url, re.IGNORECASE)
     if match:
@@ -259,14 +261,34 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
                     video_ref == sub_id or
                     video_ref == sub_uuid or
                     (len(video_ref) > 8 and video_ref[:8] in slug)):
+                    matched_title = v.get("session_title") or matched_title
                     source = v.get("source")
                     if source:
-                        title = v.get("session_title", "Kick VOD")
+                        title = matched_title or "Kick VOD"
                         logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
                         return source, title
-                    logger.warning(f"Video '{v.get('session_title', 'Kick VOD')}' ditemukan di API list, tapi field source kosong. Lanjut ke fallback Sniffer.")
+                    logger.warning(f"Video '{matched_title or 'Kick VOD'}' ditemukan di API list, tapi field source kosong. Lanjut ke fallback HTML/Sniffer.")
         except Exception as e:
             logger.debug(f"Gagal resolve Kick VOD via API list: {e}")
+
+    # 2b. Fallback ringan: ambil URL master.m3u8 langsung dari HTML halaman VOD Kick
+    try:
+        req = urllib.request.Request(url, headers={**HTTP_HEADERS, "Accept": "text/html,application/xhtml+xml"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            page_html = resp.read().decode("utf-8", errors="ignore").replace("\\/", "/")
+        m3u8_matches = re.findall(r'https?://[^"\'\s\\<>]+\.m3u8[^"\'\s\\<>]*', page_html)
+        if m3u8_matches:
+            preferred = [m for m in m3u8_matches if "stream.kick.com" in m and "master.m3u8" in m]
+            chosen = preferred[0] if preferred else m3u8_matches[0]
+            if not matched_title:
+                t_match = re.search(r"<title[^>]*>(.*?)</title>", page_html, re.IGNORECASE | re.DOTALL)
+                if t_match:
+                    matched_title = re.sub(r"\s+", " ", t_match.group(1)).strip()
+            title = matched_title or "Kick VOD"
+            logger.info(f"Berhasil extract m3u8 dari HTML untuk '{title}': {chosen}")
+            return chosen, title
+    except Exception as e:
+        logger.debug(f"Gagal extract Kick VOD m3u8 dari HTML: {e}")
 
     # 3. Fallback Ultimate: Gunakan Playwright Sniffer (menangkap network traffic seperti IDM)
     logger.info("Mencoba fallback ke Playwright Sniffer untuk menangkap m3u8 dari browser network...")
