@@ -260,9 +260,11 @@ def resolve_kick_vod_m3u8(url: str) -> Tuple[Optional[str], Optional[str]]:
                     video_ref == sub_uuid or
                     (len(video_ref) > 8 and video_ref[:8] in slug)):
                     source = v.get("source")
-                    title = v.get("session_title", "Kick VOD")
-                    logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
-                    return source, title
+                    if source:
+                        title = v.get("session_title", "Kick VOD")
+                        logger.info(f"Berhasil menemukan m3u8 untuk video '{title}': {source}")
+                        return source, title
+                    logger.warning(f"Video '{v.get('session_title', 'Kick VOD')}' ditemukan di API list, tapi field source kosong. Lanjut ke fallback Sniffer.")
         except Exception as e:
             logger.debug(f"Gagal resolve Kick VOD via API list: {e}")
 
